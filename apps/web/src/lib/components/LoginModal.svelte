@@ -1,7 +1,10 @@
 <script lang="ts" module>
 	export const atProtoLoginModalState = $state({
 		open: false,
-		show() {
+		/** Set by a group's "Sign in to join", for the sign-in it starts alone. */
+		groups: false,
+		show({ groups = false }: { groups?: boolean } = {}) {
+			this.groups = groups;
 			this.open = true;
 		},
 		hide() {
@@ -14,19 +17,37 @@
 	import { login, signup } from '#lib/atproto/auth.svelte.js';
 	import { LoginDialog, createActorSearch } from '@atmo-dev/kit';
 	import { getLoginPermissions } from '#lib/atproto/settings.js';
+	import { dropJoinIntent } from '#lib/groups/join-intent.js';
 	import { page } from '$app/state';
 	const searchActors = createActorSearch();
 	let meetingLogin = $derived(page.url.pathname === '/tools/meet');
+	let context = $derived({
+		meetings: meetingLogin,
+		...(atProtoLoginModalState.groups ? { groups: true } : {})
+	});
+	// A Join pressed logged out on a group's page is kept only through the log-in it opens. Logged out
+	// with no log-in open, that log-in was closed, failed or left unfinished: the press is forgotten,
+	// so no later log-in, by anyone, goes on with it.
+	$effect(() => {
+		if (!page.data?.did && !atProtoLoginModalState.open) dropJoinIntent();
+	});
 </script>
 
 <LoginDialog
 	bind:open={atProtoLoginModalState.open}
 	{searchActors}
 	persistRecentAccounts
-	permissions={getLoginPermissions({ meetings: meetingLogin })}
-	login={async (handle, _actor, options) => {
-		await login(handle, { ...options, meetings: meetingLogin });
+	permissions={getLoginPermissions(context)}
+	login={async (handle, actor, options) => {
+		try {
+			await login(handle, { ...options, ...context, ...(actor ? { did: actor.did } : {}) });
+		} catch (error) {
+			// The dialog stays open after a failed attempt, so the press is forgotten now rather than
+			// left for whoever logs in through it next.
+			dropJoinIntent();
+			throw error;
+		}
 		return true;
 	}}
-	signup={() => signup({ meetings: meetingLogin })}
+	signup={() => signup(context)}
 />
