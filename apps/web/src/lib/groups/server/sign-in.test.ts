@@ -7,6 +7,7 @@ import {
 	type StoredState
 } from '@atcute/oauth-node-client';
 import { memoryKV, type MemoryKV } from './__fixtures__/kv';
+import { MEMBERS_ONLY_SCOPES } from '../scopes';
 
 const mocks = vi.hoisted(() => ({
 	networkFetch: vi.fn<typeof fetch>(),
@@ -55,6 +56,8 @@ import {
 	groupSession,
 	groupSignInAvailable,
 	linkedGroups,
+	notePostRefused,
+	postRefused,
 	startGroupLink,
 	unlinkGroup
 } from './sign-in';
@@ -388,6 +391,20 @@ describe('finishing a link started to post', () => {
 		expect(finishing().client.revoke).toHaveBeenCalledWith(GROUP);
 		expect(writes()).toEqual([]);
 		expect(await linkedGroups(ALICE)).toEqual([]);
+	});
+
+	it('keeps a link that cannot post but may turn members-only events on', async () => {
+		await storedState('s1', { groupDid: GROUP, by: ALICE, then: 'post' });
+		await startGroupLink(GROUP, ALICE);
+		approved(`atproto ${MEMBERS_ONLY_SCOPES[0]}`);
+		expect(await finishGroupLink(params('s1'), ALICE)).toEqual({
+			ok: true,
+			groupDid: GROUP,
+			then: 'post',
+			canPost: false
+		});
+		expect(mocks.revoke).not.toHaveBeenCalled();
+		expect(await linkedGroups(ALICE)).toEqual([GROUP]);
 	});
 
 	it('keeps no link that cannot post when it was not asked for to post either', async () => {
@@ -787,6 +804,25 @@ describe('linked groups', () => {
 		await sessions.put('group:state:s1', '{}');
 		expect(await linkedGroups(ALICE)).toEqual([GROUP]);
 		expect(await linkedGroups(BOB)).toEqual(['did:plc:other']);
+	});
+
+	it('remembers a post the host refused for the role until the group is approved again or unlinked', async () => {
+		expect(await postRefused(GROUP, ALICE)).toBe(false);
+		await notePostRefused(GROUP, ALICE);
+		expect(await postRefused(GROUP, ALICE)).toBe(true);
+		expect(await postRefused(GROUP, BOB)).toBe(false);
+		// It ends as an unused link's session would, and no refresh renews it.
+		expect(sessions.ttlOf(`group:post-refused:${ALICE}/${GROUP}`)).toBe(90 * 86_400);
+
+		await storedState('s1', { groupDid: GROUP, by: ALICE });
+		await startGroupLink(GROUP, ALICE);
+		approves(postingSession());
+		await finishGroupLink(new URLSearchParams({ state: 's1', code: 'c', iss: 'x' }), ALICE);
+		expect(await postRefused(GROUP, ALICE)).toBe(false);
+
+		await notePostRefused(GROUP, ALICE);
+		await unlinkGroup(GROUP, ALICE);
+		expect(await postRefused(GROUP, ALICE)).toBe(false);
 	});
 
 	it('lets the person link the group again after unlinking it, and post as the group through it', async () => {
