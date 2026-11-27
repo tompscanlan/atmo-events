@@ -57,6 +57,9 @@ export const GROUP_NOT_FOUND = 'Group not found';
 /** When the host could not say whether the person may see a group they are in. */
 export const GROUP_UNCHECKED = 'This group could not be checked right now. Try again shortly.';
 
+/** To someone who linked the group, whose role does not let the link post as it. */
+export const NO_POSTING = "Your role in this group doesn't let you post its events.";
+
 export interface GroupView {
 	did: string;
 	handle: string | null;
