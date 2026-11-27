@@ -812,6 +812,15 @@ describe('requireGroupWriter', () => {
 		expect(await requireGroupWriter(GROUP, ALICE)).toMatchObject({ did: GROUP });
 		expect(mocks.groupSession).toHaveBeenCalledWith(GROUP, ALICE);
 	});
+
+	it("reads the group's spaces at the host the link was approved at, with no lookup of the group", async () => {
+		mocks.resolveGroup.mockResolvedValue({ ...resolved, pds: 'https://b.example' });
+		mocks.groupSession.mockResolvedValue(linkedSession(ADMIN_SCOPE, 'https://b.example/'));
+		const writer = await requireGroupWriter(GROUP, ALICE);
+		mocks.resolveGroup.mockClear();
+		expect(await writer.spaces.repoHost(GROUP)).toBe('https://b.example');
+		expect(mocks.resolveGroup).not.toHaveBeenCalled();
+	});
 });
 
 describe('requireStoredLink', () => {

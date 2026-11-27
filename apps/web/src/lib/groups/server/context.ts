@@ -9,7 +9,8 @@ import type { CallerSession } from '#lib/private-events/server/caller.js';
 import type { SpaceReader } from '#lib/spaces/server/space-read.js';
 import {
 	isSpaceAccessDenied,
-	type SpaceAccessDenied
+	type SpaceAccessDenied,
+	type SpaceHosts
 } from '#lib/spaces/server/space-credential.js';
 import {
 	ACTOR_GROUPS_NSID,
@@ -66,6 +67,9 @@ export const GROUP_NOT_FOUND = 'Group not found';
 
 /** When the host could not say whether the person may see a group they are in. */
 export const GROUP_UNCHECKED = 'This group could not be checked right now. Try again shortly.';
+
+/** To someone who linked the group, whose role does not let the link post as it. */
+export const NO_POSTING = "Your role in this group doesn't let you post its events.";
 
 export interface GroupView {
 	did: string;
@@ -140,6 +144,9 @@ export interface LinkedGroup {
 export interface GroupWriter {
 	did: string;
 	handle: XrpcHandle;
+	/** Where the group's spaces are read through the link: the host it was approved at, never one
+	 *  its DID document names since (`linkSpaces`). */
+	spaces: SpaceHosts;
 }
 
 /** The longest a page waits on the reads through a link, every call in them together: each call
@@ -634,7 +641,11 @@ export async function requireGroupWriter(
 	if (!session) error(404, GROUP_NOT_FOUND);
 	const group = await resolveGroup(groupDid);
 	if (!group || (await linkStillAtHost(session, group)) === false) error(404, GROUP_NOT_FOUND);
-	return { did: groupDid, handle: groupHandle(session, callerDid) };
+	return {
+		did: groupDid,
+		handle: groupHandle(session, callerDid),
+		spaces: linkSpaces(session)
+	};
 }
 
 /** For unlinking: the caller's stored link, working or not, or the same 404. It is not
