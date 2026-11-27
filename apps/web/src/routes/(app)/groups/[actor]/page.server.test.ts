@@ -86,6 +86,7 @@ describe('a group page', () => {
 	});
 
 	it('says why, and what to do, to someone whose link was just dropped for their role', async () => {
+		mocks.callerSession.mockResolvedValue({ did: ALICE, scope: 'atproto', handle: vi.fn() });
 		mocks.groupView.mockResolvedValue({
 			did: GROUP,
 			name: 'Knitters',

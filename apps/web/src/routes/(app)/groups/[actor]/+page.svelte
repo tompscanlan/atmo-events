@@ -94,11 +94,11 @@
 			}
 		});
 
-	/** Join or Ask to join, at once when they can; otherwise their press is kept for the trip to
-	 *  sign in, which asks for the group permissions too, or straight to their server for them, and
-	 *  the page goes on with it when they are back. */
+	/** Join or Ask to join, at once when their sign-in holds all that joining asks for; otherwise
+	 *  their press is kept for the trip to sign in, which asks for the group permissions too, or
+	 *  straight to their server for them, and the page goes on with it when they are back. */
 	function pressJoin() {
-		if (data.signedIn && !group.askAccess) return join();
+		if (data.signedIn && !group.askAccess && !data.joinAsks) return join();
 		keepJoinIntent({ group: group.did, did: data.you, policy: joinPolicy, message });
 		if (!data.signedIn || !data.you) return atProtoLoginModalState.show({ groups: true });
 		const did = data.you;
@@ -117,7 +117,8 @@
 			dropJoinIntent();
 			return;
 		}
-		// Without them still, the press is kept for the next try.
+		// Without them still, the press is kept for the next try. With them it goes on, even when
+		// their server granted none of the rest joining asks for: the next join asks for that again.
 		if (group.askAccess) return;
 		dropJoinIntent();
 		if (!group.personal || group.member !== false || requested) return;
