@@ -7,6 +7,14 @@ import '../../../../app.css';
 vi.mock('#lib/groups/group.remote.js', () => ({
 	unlinkGroupSession: vi.fn()
 }));
+vi.mock('#lib/groups/members.remote.js', () => ({
+	joinGroup: vi.fn(),
+	cancelJoin: vi.fn(),
+	leave: vi.fn(),
+	confirmMember: vi.fn()
+}));
+vi.mock('@svelte-atproto/oauth/client', () => ({ requestPermissions: vi.fn() }));
+vi.mock('#lib/components/LoginModal.svelte', () => ({ atProtoLoginModalState: { show: vi.fn() } }));
 vi.mock('#lib/contrail/events.remote.js', () => ({ loadMoreEvents: vi.fn() }));
 
 import GroupPage from './+page.svelte';

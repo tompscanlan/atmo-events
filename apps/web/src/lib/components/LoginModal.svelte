@@ -1,7 +1,10 @@
 <script lang="ts" module>
 	export const atProtoLoginModalState = $state({
 		open: false,
-		show() {
+		/** Set by a group's "Sign in to join", for the sign-in it starts alone. */
+		groups: false,
+		show({ groups = false }: { groups?: boolean } = {}) {
+			this.groups = groups;
 			this.open = true;
 		},
 		hide() {
@@ -17,16 +20,20 @@
 	import { page } from '$app/state';
 	const searchActors = createActorSearch();
 	let meetingLogin = $derived(page.url.pathname === '/tools/meet');
+	let context = $derived({
+		meetings: meetingLogin,
+		...(atProtoLoginModalState.groups ? { groups: true } : {})
+	});
 </script>
 
 <LoginDialog
 	bind:open={atProtoLoginModalState.open}
 	{searchActors}
 	persistRecentAccounts
-	permissions={getLoginPermissions({ meetings: meetingLogin })}
+	permissions={getLoginPermissions(context)}
 	login={async (handle, _actor, options) => {
-		await login(handle, { ...options, meetings: meetingLogin });
+		await login(handle, { ...options, ...context });
 		return true;
 	}}
-	signup={() => signup({ meetings: meetingLogin })}
+	signup={() => signup(context)}
 />

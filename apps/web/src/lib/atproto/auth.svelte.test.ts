@@ -21,6 +21,7 @@ import { CONNECTION_SCOPE, connectionCapability } from '../meet/connection';
 import { PREFERRED_CLIENT_COLLECTION, PREFERRED_CLIENT_SCOPE } from '@atmo-dev/kit/social';
 import { blueskyPostingScope, getLoginScopes, requiredScopes } from './settings';
 import { preferredClientCache } from './preferred-client.svelte';
+import { JOIN_SCOPES } from '../groups/scopes';
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -47,6 +48,18 @@ describe('OAuth client integration', () => {
 		await signup({ meetings: true });
 		expect(mocks.signup).toHaveBeenCalledExactlyOnceWith({
 			scope: [...requiredScopes, blueskyPostingScope, CONNECTION_SCOPE],
+			saveReturnTo: true
+		});
+	});
+	it("includes the group permissions in a sign-in started from a group's Sign in to join", async () => {
+		await login('alice.test', { groups: true, scopes: [blueskyPostingScope] });
+		expect(mocks.login).toHaveBeenCalledExactlyOnceWith('alice.test', {
+			scope: [...requiredScopes, blueskyPostingScope, ...JOIN_SCOPES],
+			saveReturnTo: true
+		});
+		await signup({ groups: true });
+		expect(mocks.signup).toHaveBeenCalledExactlyOnceWith({
+			scope: [...requiredScopes, blueskyPostingScope, ...JOIN_SCOPES],
 			saveReturnTo: true
 		});
 	});

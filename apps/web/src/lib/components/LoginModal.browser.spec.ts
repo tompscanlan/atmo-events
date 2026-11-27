@@ -3,6 +3,7 @@ import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { RECENT_ACCOUNTS_STORAGE_KEY } from '@atmo-dev/kit';
 import { CONNECTION_SCOPE } from '../meet/connection';
+import { JOIN_SCOPES } from '../groups/scopes';
 import { page as appPage } from '../meet/test-app';
 import '../../app.css';
 
@@ -23,10 +24,10 @@ afterEach(() => {
 	atProtoLoginModalState.hide();
 });
 
-async function permissionsAt(path: string) {
+async function permissionsAt(path: string, context?: { groups: boolean }) {
 	appPage.url = new URL(path, 'https://atmo.rsvp');
 	await render(LoginModal);
-	atProtoLoginModalState.show();
+	atProtoLoginModalState.show(context);
 	await page.getByRole('combobox', { name: 'Your handle' }).fill('alice.test');
 	await page.getByRole('button', { name: 'Log in', exact: true }).click();
 	await expect.element(page.getByRole('dialog', { name: 'Requested permissions' })).toBeVisible();
@@ -57,6 +58,10 @@ describe('contextual Meet login', () => {
 			expect.objectContaining({ meetings: false })
 		);
 		expect(mocks.login.mock.calls[0]![1].scopes).not.toContain(CONNECTION_SCOPE);
+		await expect
+			.element(page.getByText('Groups (required)', { exact: true }))
+			.not.toBeInTheDocument();
+		expect(mocks.login.mock.calls[0]![1]).not.toHaveProperty('groups');
 	});
 	it('also includes meeting permission when signing up from a scanned link', async () => {
 		appPage.url = new URL('https://atmo.rsvp/tools/meet?did=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb');
@@ -65,5 +70,30 @@ describe('contextual Meet login', () => {
 		await page.getByRole('button', { name: 'Sign up', exact: true }).click();
 		await page.getByRole('button', { name: 'Continue to sign up', exact: true }).click();
 		expect(mocks.signup).toHaveBeenCalledExactlyOnceWith({ meetings: true });
+	});
+});
+
+describe("a group's Sign in to join", () => {
+	it('asks for the group permissions in that same sign-in', async () => {
+		await permissionsAt('/groups/did:plc:group', { groups: true });
+		await expect.element(page.getByText('Groups (required)', { exact: true })).toBeVisible();
+		await page.getByRole('button', { name: 'Continue to log in', exact: true }).click();
+		expect(mocks.login).toHaveBeenCalledExactlyOnceWith(
+			'alice.test',
+			expect.objectContaining({ groups: true, scopes: expect.arrayContaining([...JOIN_SCOPES]) })
+		);
+	});
+	it('asks for them in that sign-in alone, not the next one', async () => {
+		appPage.url = new URL('/groups/did:plc:group', 'https://atmo.rsvp');
+		await render(LoginModal);
+		atProtoLoginModalState.show({ groups: true });
+		atProtoLoginModalState.hide();
+		atProtoLoginModalState.show();
+		await page.getByRole('combobox', { name: 'Your handle' }).fill('alice.test');
+		await page.getByRole('button', { name: 'Log in', exact: true }).click();
+		await expect.element(page.getByRole('dialog', { name: 'Requested permissions' })).toBeVisible();
+		await expect
+			.element(page.getByText('Groups (required)', { exact: true }))
+			.not.toBeInTheDocument();
 	});
 });
