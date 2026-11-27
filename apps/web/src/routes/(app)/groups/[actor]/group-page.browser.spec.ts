@@ -6,7 +6,8 @@ import '../../../../app.css';
 
 const mocks = vi.hoisted(() => ({
 	unlinkGroupSession: vi.fn(),
-	roleDropShown: vi.fn()
+	roleDropShown: vi.fn(),
+	turnOnMembersOnlyEvents: vi.fn()
 }));
 const member = vi.hoisted(() => ({
 	joinGroup: vi.fn(),
@@ -805,6 +806,251 @@ describe('Join and Ask to join, offered to everyone', () => {
 		await expect.element(page.getByRole('button', { name: 'Ask to join' })).toBeVisible();
 		expect(member.joinGroup).not.toHaveBeenCalled();
 	});
+});
+
+describe('members-only events', () => {
+	/** Each form submit that reached the window, and whether the page let it go; none leaves the
+	 *  test's page. */
+	let sent: boolean[] = [];
+	const keep = (e: Event) => {
+		sent.push(!e.defaultPrevented);
+		e.preventDefault();
+	};
+	/** A form sent by the page's own code, which a test page can't follow either. */
+	let submit: ReturnType<typeof vi.spyOn<HTMLFormElement, 'submit'>>;
+	beforeEach(() => {
+		sent = [];
+		window.addEventListener('submit', keep);
+		submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {});
+	});
+	afterEach(() => {
+		window.removeEventListener('submit', keep);
+		vi.restoreAllMocks();
+	});
+
+	const ADMIN = {
+		post: true,
+		turnOnMembersOnly: true,
+		membersOnly: false
+	};
+
+	/** The setup's form, which goes on to the group host to approve the link. */
+	const approvalForm = (button: string) => {
+		const form = page.getByRole('button', { name: button }).element().closest('form');
+		expect(form?.getAttribute('action')).toBe('/oauth/group/link');
+		expect(form?.querySelector('input[name="group"]')?.getAttribute('value')).toBe(GROUP);
+		return form;
+	};
+
+	it('are turned on with one button, which goes straight on to the group host', async () => {
+		mocks.turnOnMembersOnlyEvents.mockResolvedValue({ ok: true });
+		const data = { ...linkedPage({ public: true, listed: true }, ADMIN), calendar: 'missing' };
+		render(GroupPage, { data: data as never });
+		// The page says it in one line, and the setup is in Posting tools.
+		await expect
+			.poll(shown)
+			.toContain('Members-only events are off. Turn them on in Posting tools.');
+		expect(page.getByTestId('members-only-setup').elements()).toHaveLength(0);
+		await openManage();
+		await expect.element(page.getByTestId('members-only-setup')).toBeVisible();
+		await expect
+			.poll(shown)
+			.toContain(
+				"host.example will show what atmo asks to do as Knitters. Approve it there, then you'll come back here."
+			);
+		const form = approvalForm('Turn on members-only events');
+		await page.getByRole('button', { name: 'Turn on members-only events' }).click();
+		await expect.poll(() => submit.mock.instances[0]).toBe(form);
+		expect(mocks.turnOnMembersOnlyEvents).toHaveBeenCalledWith({ groupDid: GROUP });
+		expect(submit).toHaveBeenCalledTimes(1);
+		// Held by the page until the calendar was made.
+		expect(sent).toEqual([false]);
+	});
+
+	it('go nowhere when the calendar could not be made, and say why', async () => {
+		const message = "The group host didn't take the group's calendar. Nothing was turned on.";
+		mocks.turnOnMembersOnlyEvents.mockImplementation(async () => error(409, message));
+		const data = { ...linkedPage({ public: true, listed: true }, ADMIN), calendar: 'missing' };
+		render(GroupPage, { data: data as never });
+		await openManage();
+		await page.getByRole('button', { name: 'Turn on members-only events' }).click();
+		await expect.element(manage().getByRole('alert')).toHaveTextContent(message);
+		expect(submit).not.toHaveBeenCalled();
+	});
+
+	it('made but not approved, offer to finish at the group host, not to turn them on again', async () => {
+		const data = { ...linkedPage({ public: true, listed: true }, ADMIN), calendar: 'ready' };
+		render(GroupPage, { data: data as never });
+		await openManage();
+		const approve = page.getByRole('button', { name: 'Approve at the group host' });
+		await expect.element(approve).toBeVisible();
+		await expect.poll(shown).toContain('One step left: approve at the group host');
+		approvalForm('Approve at the group host');
+		// A plain submit, which the page lets go: the calendar is there, so nothing makes another.
+		await approve.click();
+		await expect.poll(() => sent).toEqual([true]);
+		expect(mocks.turnOnMembersOnlyEvents).not.toHaveBeenCalled();
+		expect(submit).not.toHaveBeenCalled();
+		expect(
+			page.getByRole('button', { name: 'Turn on members-only events' }).elements()
+		).toHaveLength(0);
+	});
+
+	it.each([
+		['no-role', /Your role in this group doesn.t let you post to its calendar/],
+		['unusable', /wasn.t set up for atmo to post members-only events to/]
+	])(
+		'say why atmo will not post there (%s), rather than to approve at the group host',
+		async (calendar, words) => {
+			const data = { ...linkedPage({ public: true, listed: true }, ADMIN), calendar };
+			render(GroupPage, { data: data as never });
+			await openManage();
+			await expect.element(page.getByText(words)).toBeVisible();
+			expect(
+				page.getByRole('button', { name: 'Approve at the group host' }).elements()
+			).toHaveLength(0);
+			expect(page.getByTestId('members-only-setup').elements()).toHaveLength(0);
+		}
+	);
+
+	it('say where the list stopped, when it stopped at its limit', async () => {
+		const posting = { ...ADMIN, membersOnly: true };
+		const data = {
+			...linkedPage({ public: true, listed: true }, posting),
+			calendar: 'ready',
+			membersOnly: { unread: false, stoppedAt: 500, privacy: 'private', events: [] }
+		};
+		render(GroupPage, { data: data as never });
+		await expect
+			.element(page.getByText(/atmo stopped reading this group.s calendar at 500 events/))
+			.toBeVisible();
+	});
+
+	it('are listed for those who may see them, marked members only, each to its own page', async () => {
+		const posting = { ...ADMIN, membersOnly: true };
+		const data = {
+			...linkedPage({ public: true, listed: true }, posting),
+			calendar: 'ready',
+			membersOnly: {
+				unread: false,
+				stoppedAt: null,
+				privacy: 'private',
+				events: [
+					{
+						name: 'Supper',
+						rkey: '3ksupper',
+						did: GROUP,
+						startsAt: '2030-01-01T18:00:00Z',
+						createdAt: '2029-01-01T00:00:00Z',
+						uri: `at:space/${GROUP}/community.lexicon.calendar.collection/self/${GROUP}/community.lexicon.calendar.event/3ksupper`
+					}
+				]
+			}
+		};
+		render(GroupPage, { data: data as never });
+		const listed = page.getByTestId('members-only-event');
+		await expect.element(listed).toBeVisible();
+		expect(listed.element().textContent?.replace(/\s+/g, ' ')).toContain('Members only');
+		expect(listed.element().querySelector(':scope > p svg')).not.toBeNull();
+		// In the one list of upcoming events, not a list of its own.
+		const upcoming = page.getByRole('region', { name: 'Upcoming Events' });
+		expect(upcoming.element().contains(listed.element())).toBe(true);
+		const hrefs = [...listed.element().querySelectorAll('a')].map((a) =>
+			decodeURIComponent(a.getAttribute('href') ?? '')
+		);
+		expect(hrefs).toContain(`/groups/${GROUP}/events/3ksupper`);
+		expect(hrefs).toContain(`/groups/${GROUP}/events/3ksupper/edit`);
+		expect(shown()).not.toContain('Turn them on in Posting tools');
+		await openManage();
+		await expect.poll(shown).toContain('On. Choose "Members only" when you post an event.');
+		expect(page.getByTestId('members-only-setup').elements()).toHaveLength(0);
+	});
+
+	it('are listed with the public events, by date, each with its own Edit', async () => {
+		const posting = { ...ADMIN, membersOnly: true };
+		const supper = {
+			name: 'Supper',
+			rkey: '3ksupper',
+			did: GROUP,
+			startsAt: '2030-01-01T18:00:00Z',
+			createdAt: '2029-01-01T00:00:00Z',
+			uri: `at:space/${GROUP}/community.lexicon.calendar.collection/self/${GROUP}/community.lexicon.calendar.event/3ksupper`
+		};
+		const early = {
+			...EVENT,
+			rkey: 'e0',
+			uri: EVENT.uri.replace('e1', 'e0'),
+			startsAt: '2029-06-01T18:00:00Z',
+			name: 'Early ride'
+		};
+		const data = {
+			...linkedPage({ public: true, listed: true }, posting, [early, EVENT]),
+			calendar: 'ready',
+			membersOnly: { unread: false, stoppedAt: null, privacy: 'private', events: [supper] }
+		};
+		render(GroupPage, { data: data as never });
+		await expect.element(page.getByTestId('members-only-event')).toBeVisible();
+		const cards = [
+			...document.querySelectorAll('[data-testid="event"], [data-testid="members-only-event"]')
+		];
+		expect(
+			cards.map((card) => card.textContent?.match(/Early ride|Supper|Night ride/)?.[0])
+		).toEqual(['Early ride', 'Supper', 'Night ride']);
+		expect(cards.map((card) => card.textContent?.includes('Members only'))).toEqual([
+			false,
+			true,
+			false
+		]);
+		const edits = page.getByRole('link', { name: 'Edit' }).elements();
+		expect(edits.map((a) => decodeURIComponent(a.getAttribute('href') ?? ''))).toEqual([
+			`/groups/${GROUP}/events/e0/edit`,
+			`/groups/${GROUP}/events/3ksupper/edit`,
+			`/groups/${GROUP}/events/e1/edit`
+		]);
+	});
+});
+
+describe("members-only events whose calendar isn't for members alone now", () => {
+	const POSTING = {
+		post: true,
+		turnOnMembersOnly: true,
+		membersOnly: true
+	};
+	const SUPPER = {
+		name: 'Supper',
+		rkey: '3ksupper',
+		did: GROUP,
+		startsAt: '2030-01-01T18:00:00Z',
+		createdAt: '2029-01-01T00:00:00Z',
+		uri: `at:space/${GROUP}/community.lexicon.calendar.collection/self/${GROUP}/community.lexicon.calendar.event/3ksupper`
+	};
+
+	it.each([
+		[
+			'public',
+			"This group's calendar can now be read by more than its members, so these events are no longer members-only."
+		],
+		[
+			'unknown',
+			"Whether this group's calendar is still for its members alone couldn't be checked just now."
+		]
+	])(
+		'are listed unmarked, without the lock, when it is %s, and say why',
+		async (privacy, words) => {
+			const data = {
+				...linkedPage({ public: true, listed: true }, POSTING),
+				calendar: 'ready',
+				membersOnly: { unread: false, stoppedAt: null, privacy, events: [SUPPER] }
+			};
+			render(GroupPage, { data: data as never });
+			const listed = page.getByTestId('members-only-event');
+			await expect.element(listed).toBeVisible();
+			expect(listed.element().textContent).not.toContain('Members only');
+			// The card's own icons stay; the lock under it goes.
+			expect(listed.element().querySelector(':scope > p svg')).toBeNull();
+			await expect.element(page.getByText(words)).toBeVisible();
+		}
+	);
 });
 
 describe("the group's header", () => {
