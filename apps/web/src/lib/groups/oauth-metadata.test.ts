@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AtprotoAuthConfig } from '@svelte-atproto/oauth/server';
 import { scopes } from '#lib/atproto/settings.js';
 import { BETA_SCOPE } from '#lib/private-events/beta.js';
-import { HOST_SCOPES } from '#lib/private-events/scopes.js';
+import { GUEST_SCOPE, HOST_SCOPES } from '#lib/private-events/scopes.js';
 
 const mocks = vi.hoisted(() => ({
 	create: vi.fn<(config: AtprotoAuthConfig) => unknown>(() => ({ api: {}, handlers: {} }))
@@ -44,7 +44,7 @@ describe("a person's sign-in permissions, with groups", () => {
 		]);
 	});
 
-	it('add joining and "your groups" with groups on', async () => {
+	it('add joining, "your groups" and the guest scope with groups on', async () => {
 		const groups = [
 			'space:org.atgrp.meta?authority=*&skey=self&action=read',
 			'space:org.atgrp.members?authority=*&skey=self&collection=org.atgrp.confirmation&action=read&action=create&action=delete',
@@ -52,7 +52,12 @@ describe("a person's sign-in permissions, with groups", () => {
 			'rpc:org.atgrp.internal.getActorGroups?aud=*',
 			'rpc:org.atgrp.internal.getJoinRequest?aud=*'
 		];
-		expect(await declared({ groupHost: 'https://host.example' })).toEqual([...scopes, ...groups]);
+		expect(await declared({ groupHost: 'https://host.example' })).toEqual([
+			...scopes,
+			...groups,
+			GUEST_SCOPE
+		]);
+		// Private events declare the guest scope already, and it is declared once.
 		expect(await declared({ groupHost: 'https://host.example', privateEvents: 'true' })).toEqual([
 			...scopes,
 			...HOST_SCOPES,

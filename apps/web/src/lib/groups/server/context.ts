@@ -167,7 +167,7 @@ async function readLinked(
 			linkAskedCurrentScope(groupDid, personDid),
 			postRefused(groupDid, personDid)
 		]);
-		const can = groupAbilities(token.scope);
+		const can = groupAbilities(token.scope, groupDid);
 		return {
 			meta,
 			listed,

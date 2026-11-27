@@ -23,7 +23,9 @@ const loginModal = vi.hoisted(() => ({ show: vi.fn() }));
 vi.mock('#lib/components/LoginModal.svelte', () => ({ atProtoLoginModalState: loginModal }));
 vi.mock('#lib/contrail/events.remote.js', () => ({ loadMoreEvents: vi.fn() }));
 
+import { GUEST_SCOPE } from '#lib/private-events/scopes.js';
 import GroupPage from './+page.svelte';
+import { JOIN_SCOPES } from '#lib/groups/scopes.js';
 
 const GROUP = 'did:plc:group';
 
@@ -524,7 +526,8 @@ describe("a person's own membership", () => {
 				'space:org.atgrp.members?authority=*&skey=self&collection=org.atgrp.confirmation&action=read&action=create&action=delete',
 				'rpc?lxm=org.atgrp.requestJoin&lxm=org.atgrp.cancelJoinRequest&lxm=org.atgrp.leaveGroup&aud=*',
 				'rpc:org.atgrp.internal.getActorGroups?aud=*',
-				'rpc:org.atgrp.internal.getJoinRequest?aud=*'
+				'rpc:org.atgrp.internal.getJoinRequest?aud=*',
+				GUEST_SCOPE
 			]);
 	});
 
@@ -606,6 +609,36 @@ describe('Join and Ask to join, offered to everyone', () => {
 			.poll(() => member.joinGroup)
 			.toHaveBeenCalledWith({ groupDid: GROUP, message: 'I knit.' });
 		expect(member.joinGroup).toHaveBeenCalledOnce();
+		expect(kept()).toBeNull();
+	});
+
+	it.each([
+		['Join', 'open'],
+		['Ask to join', 'approval']
+	])(
+		'sends a sign-in granted before some of what joining asks for to their server once, for all of it, from %s',
+		async (button, policy) => {
+			const data = personPage({ joinPolicy: policy }, false);
+			render(GroupPage, { data: { ...data, joinAsks: true } as never });
+			await page.getByRole('button', { name: button, exact: true }).click();
+			await expect.poll(() => oauth.requestPermissions).toHaveBeenCalledOnce();
+			expect(oauth.requestPermissions.mock.calls[0]?.[0]).toEqual([...JOIN_SCOPES]);
+			expect(kept()).toMatchObject({ group: GROUP, policy });
+			expect(member.joinGroup).not.toHaveBeenCalled();
+		}
+	);
+
+	it('joins once back with the group permissions, though their server granted none of the rest', async () => {
+		member.joinGroup.mockResolvedValue({ outcome: 'joined' });
+		sessionStorage.setItem(
+			KEY,
+			JSON.stringify({ group: GROUP, policy: 'open', message: '', at: Date.now() })
+		);
+		const data = personPage({ joinPolicy: 'open' }, false);
+		render(GroupPage, { data: { ...data, joinAsks: true } as never });
+		await expect.poll(() => member.joinGroup).toHaveBeenCalledWith({ groupDid: GROUP });
+		expect(member.joinGroup).toHaveBeenCalledOnce();
+		expect(oauth.requestPermissions).not.toHaveBeenCalled();
 		expect(kept()).toBeNull();
 	});
 

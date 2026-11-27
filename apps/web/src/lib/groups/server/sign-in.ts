@@ -21,7 +21,14 @@ import { oauthRequestLock } from '#lib/atproto/server/oauth.js';
 import { oauthOrigin } from '#lib/atproto/server/origin.js';
 import { timeLimitedNetwork } from '#lib/spaces/server/other-servers.js';
 import { GROUP_EVENT_COLLECTION } from '../ids';
-import { groupAbilities, GROUP_META_READ_SCOPE } from '../scopes';
+import {
+	CALENDAR_MANAGE_SCOPE_BEFORE,
+	groupAbilities,
+	GROUP_META_READ_SCOPE,
+	GROUP_SPACE_INDEX_SCOPE,
+	GROUP_SPACE_INDEX_SCOPE_NAMED,
+	MEMBERS_ONLY_SCOPES
+} from '../scopes';
 import { groupsEnabled } from './enabled';
 import { forgetHeldAtGroupHost } from './group';
 import { listKeys, prefixedKV } from './kv';
@@ -62,14 +69,31 @@ const STATE_PREFIX = 'group:state:';
 const STATE_TTL_SECONDS = 600;
 
 /** The host keeps or drops each scope whole, so the meta read is its own scope and
- *  survives for a member whose roles grant no writes. Every scope for one space names the same
- *  key, since the host's approval page cannot show one space as two rows. */
+ *  survives for a member whose roles grant no writes, and each of members-only events' writes is
+ *  its own too. Every scope for one space names the same key, since the host's approval page
+ *  cannot show one space as two rows. Turning members-only events on reads the group's index of
+ *  its spaces, in the members space. */
 export const GROUP_SESSION_SCOPE = [
 	'atproto',
 	GROUP_META_READ_SCOPE,
 	scope.repo({ collection: [GROUP_EVENT_COLLECTION] }),
-	scope.blob({ accept: ['image/*'] })
+	scope.blob({ accept: ['image/*'] }),
+	...MEMBERS_ONLY_SCOPES
 ].join(' ');
+
+/** What was asked before the read of the group's index of its spaces named no collection, or
+ *  before making the calendar space named `read`, or both: the same ask, so a link approved for it
+ *  is not asked to approve again. */
+const INDEX_NAMED = GROUP_SESSION_SCOPE.replace(
+	GROUP_SPACE_INDEX_SCOPE,
+	GROUP_SPACE_INDEX_SCOPE_NAMED
+);
+const ASKED_BEFORE = new Set(
+	[GROUP_SESSION_SCOPE, INDEX_NAMED].flatMap((asked) => [
+		asked,
+		asked.replace(MEMBERS_ONLY_SCOPES[0], CALENDAR_MANAGE_SCOPE_BEFORE)
+	])
+);
 
 /** A loopback client cannot have a second client_id, and only one group host is served. */
 export function groupSignInAvailable(): boolean {
@@ -315,7 +339,7 @@ export async function finishGroupLink(
 		() => null
 	);
 	if (scope === null) return { ok: true, groupDid: link.groupDid };
-	const canPost = groupAbilities(scope).post;
+	const canPost = groupAbilities(scope, link.groupDid).post;
 	// A link that can't post is of no use, and would stay approved for less once an admin lets the
 	// person's role post: they approve afresh instead.
 	if (!canPost) {
@@ -343,7 +367,7 @@ export async function postRefused(groupDid: string, personDid: string): Promise<
  *  from before the asked scope last grew may be missing what approving again would bring. */
 export async function linkAskedCurrentScope(groupDid: string, personDid: string): Promise<boolean> {
 	const asked = await env.OAUTH_SESSIONS?.get(askedKey(personDid, groupDid), 'text');
-	return asked === GROUP_SESSION_SCOPE;
+	return asked != null && ASKED_BEFORE.has(asked);
 }
 
 export async function hasGroupSession(groupDid: string, personDid: string): Promise<boolean> {
