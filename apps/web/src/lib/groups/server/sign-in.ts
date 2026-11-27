@@ -21,8 +21,9 @@ import { oauthRequestLock } from '#lib/atproto/server/oauth.js';
 import { oauthOrigin } from '#lib/atproto/server/origin.js';
 import { timeLimitedNetwork } from '#lib/spaces/server/other-servers.js';
 import { GROUP_EVENT_COLLECTION } from '../ids';
-import { GROUP_META_READ_SCOPE } from '../scopes';
+import { groupAbilities, GROUP_META_READ_SCOPE } from '../scopes';
 import { groupsEnabled } from './enabled';
+import { forgetHeldAtGroupHost } from './group';
 import { listKeys, prefixedKV } from './kv';
 import type { XrpcHandle } from './xrpc';
 import webManifest from '../../../../static/site.webmanifest?raw';
@@ -50,6 +51,13 @@ const SESSION_TTL_SECONDS = 90 * 86_400;
 /** The scope this site asked for when each link was approved, beside the session, so a link
  *  approved before the asked scope grew can be told from one whose roles withheld the rest. */
 const ASKED_PREFIX = 'group:asked:';
+/** The notes beside a link end with an unused link's session. A link in use is stored again at
+ *  each refresh, which renews the note of what it was approved for too. A refused post's note is
+ *  not renewed: once it ends, posting is offered again, and a refusal notes it again. */
+const NOTE_TTL = { expirationTtl: SESSION_TTL_SECONDS };
+/** A link whose public post the host refused for the person's role, which a refresh of the token
+ *  would not show: its granted scope stays what it was at approval. */
+const POST_REFUSED_PREFIX = 'group:post-refused:';
 const STATE_PREFIX = 'group:state:';
 const STATE_TTL_SECONDS = 600;
 
@@ -72,10 +80,22 @@ export function groupSignInAvailable(): boolean {
 
 // A DID holds no `/`.
 const personPrefix = (personDid: string) => `${SESSION_PREFIX}${personDid}/`;
-const sessionStore = (personDid: string) =>
-	prefixedKV<Did, StoredSession>(env.OAUTH_SESSIONS, personPrefix(personDid), {
+/** Each store of a session, at linking and at every refresh, also renews the note of what the
+ *  link was approved for, so a link in use never loses it. */
+function sessionStore(personDid: string): Store<Did, StoredSession> {
+	const store = prefixedKV<Did, StoredSession>(env.OAUTH_SESSIONS, personPrefix(personDid), {
 		ttl: SESSION_TTL_SECONDS
 	});
+	return {
+		...store,
+		async set(groupDid, session) {
+			await store.set(groupDid, session);
+			const key = askedKey(personDid, groupDid);
+			const asked = await env.OAUTH_SESSIONS.get(key, 'text');
+			if (asked !== null) await env.OAUTH_SESSIONS.put(key, asked, NOTE_TTL);
+		}
+	};
+}
 
 // Per binding, so a test's fresh env gets fresh clients; per person, since each person's
 // sessions are their own store. Kept per isolate for the metadata and DPoP nonce caches.
@@ -150,39 +170,72 @@ export function groupClientMetadata() {
 	return clientFor(null).metadata;
 }
 
+/** Where the person goes once the host has approved, besides the group's page: a fixed set, named
+ *  in the sign-in state this site keeps, never an address from the request. `post`: the form for a
+ *  new event as the group. */
+export const LINK_DESTINATIONS = ['post'] as const;
+export type LinkDestination = (typeof LINK_DESTINATIONS)[number];
+
+export function linkDestination(value: unknown): LinkDestination | undefined {
+	return LINK_DESTINATIONS.find((known) => known === value);
+}
+
 interface LinkState {
 	groupDid: string;
 	by: string;
+	then?: LinkDestination;
 }
 
 function linkState(value: unknown): LinkState | null {
 	if (!value || typeof value !== 'object') return null;
-	const { groupDid, by } = value as Record<string, unknown>;
+	const { groupDid, by, then } = value as Record<string, unknown>;
 	if (typeof groupDid !== 'string' || !groupDid.startsWith('did:')) return null;
 	if (typeof by !== 'string' || !by.startsWith('did:')) return null;
-	return { groupDid, by };
+	const destination = linkDestination(then);
+	return { groupDid, by, ...(destination ? { then: destination } : {}) };
 }
 
 /** Where to send the browser. The host signs in whoever approves, at their own PDS, and
  *  turns them away unless they hold a role in the group. The group is the request's
  *  `login_hint`, which the client takes from the account it signs in as; the host offers
  *  that group to approve. Nothing names the person to the host. */
-export async function startGroupLink(groupDid: string, personDid: string): Promise<URL> {
+export async function startGroupLink(
+	groupDid: string,
+	personDid: string,
+	then?: LinkDestination
+): Promise<URL> {
+	const destination = linkDestination(then);
 	const { url } = await clientFor(personDid).authorize({
 		target: { type: 'account', identifier: groupDid as Did },
 		scope: GROUP_SESSION_SCOPE,
-		state: { groupDid, by: personDid } satisfies LinkState
+		state: {
+			groupDid,
+			by: personDid,
+			...(destination ? { then: destination } : {})
+		} satisfies LinkState
 	});
 	return url;
 }
 
 export type GroupLinkResult =
-	| { ok: true; groupDid: string }
+	| {
+			ok: true;
+			groupDid: string;
+			/** Where the link was started to go, with whether the approval lets atmo post events as
+			 *  the group, as the form for a new one asks. */
+			then?: LinkDestination;
+			canPost?: boolean;
+			/** Asked for to post, the approval let atmo do nothing for the group, so the link was
+			 *  revoked and forgotten, as Unlink does. */
+			dropped?: boolean;
+	  }
 	| {
 			ok: false;
 			groupDid: string | null;
 			/** The group approved at the host instead of the one asked for. */
 			approvedAs?: string;
+			/** Only when the person signed in now is the one who started it. */
+			then?: LinkDestination;
 			reason: string;
 	  };
 
@@ -219,6 +272,7 @@ export async function finishGroupLink(
 		if (stored) before.set(did, stored);
 	}
 	const replaced = before.get(link.groupDid);
+	const then = link.then ? { then: link.then } : {};
 	let session: OAuthSession;
 	try {
 		({ session } = await client.callback(params));
@@ -226,6 +280,7 @@ export async function finishGroupLink(
 		return {
 			ok: false,
 			groupDid: link.groupDid,
+			...then,
 			reason: e instanceof Error ? e.message : 'failed'
 		};
 	}
@@ -243,15 +298,46 @@ export async function finishGroupLink(
 			ok: false,
 			groupDid: link.groupDid,
 			approvedAs: session.did,
+			...then,
 			reason: `${session.did} was authorized, not ${link.groupDid}`
 		};
 	}
-	await env.OAUTH_SESSIONS.put(askedKey(link.by, link.groupDid), GROUP_SESSION_SCOPE);
+	await env.OAUTH_SESSIONS.put(askedKey(link.by, link.groupDid), GROUP_SESSION_SCOPE, NOTE_TTL);
+	await env.OAUTH_SESSIONS.delete(postRefusedKey(link.by, link.groupDid));
 	if (replaced) await revokeReplaced(link.groupDid, link.by, replaced);
-	return { ok: true, groupDid: link.groupDid };
+	// A group just made at the host is in its list at once.
+	await forgetHeldAtGroupHost();
+	if (!link.then) return { ok: true, groupDid: link.groupDid };
+	// As granted at the approval, capped at the person's roles. Unread, the group's page says what
+	// the link may do.
+	const scope = await session.getTokenInfo(false).then(
+		(token) => token.scope,
+		() => null
+	);
+	if (scope === null) return { ok: true, groupDid: link.groupDid };
+	const canPost = groupAbilities(scope).post;
+	// A link that can't post is of no use, and would stay approved for less once an admin lets the
+	// person's role post: they approve afresh instead.
+	if (!canPost) {
+		await unlinkGroup(link.groupDid, link.by);
+		return { ok: true, groupDid: link.groupDid, then: link.then, canPost, dropped: true };
+	}
+	return { ok: true, groupDid: link.groupDid, then: link.then, canPost };
 }
 
 const askedKey = (personDid: string, groupDid: string) => `${ASKED_PREFIX}${personDid}/${groupDid}`;
+const postRefusedKey = (personDid: string, groupDid: string) =>
+	`${POST_REFUSED_PREFIX}${personDid}/${groupDid}`;
+
+/** The host refused a public post through the person's link for their role: the link stops
+ *  offering posting until it is linked again. */
+export async function notePostRefused(groupDid: string, personDid: string): Promise<void> {
+	await env.OAUTH_SESSIONS?.put(postRefusedKey(personDid, groupDid), '1', NOTE_TTL);
+}
+
+export async function postRefused(groupDid: string, personDid: string): Promise<boolean> {
+	return (await env.OAUTH_SESSIONS?.get(postRefusedKey(personDid, groupDid), 'text')) != null;
+}
 
 /** Whether the person approved their link to the group for what this site asks for now. A link
  *  from before the asked scope last grew may be missing what approving again would bring. */
@@ -304,5 +390,6 @@ export async function unlinkGroup(groupDid: string, personDid: string): Promise<
 	} finally {
 		await env.OAUTH_SESSIONS.delete(personPrefix(personDid) + groupDid);
 		await env.OAUTH_SESSIONS.delete(askedKey(personDid, groupDid));
+		await env.OAUTH_SESSIONS.delete(postRefusedKey(personDid, groupDid));
 	}
 }

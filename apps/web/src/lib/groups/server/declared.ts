@@ -104,17 +104,18 @@ export interface GroupHome {
  *  site's group host is one only when the host holds it, which takes parameters after those of
  *  `columns`: the host's origin and the accounts it holds, as JSON in one or more parts. */
 function declared(columns: string, home: GroupHome | null): string {
-	const each = home
-		? heldParts(home.held)
-				.map(() => 'SELECT value FROM json_each(?)')
-				.join(' UNION ALL ')
-		: '';
-	const held = home ? `AND (${serverOf('i')} <> ? OR d.did IN (${each}))` : '';
+	const held = home ? `AND (${serverOf('i')} <> ? OR d.did IN (${heldIn(home)}))` : '';
 	return `SELECT ${columns} FROM ${DECLARATIONS} d LEFT JOIN identities i ON i.did = d.did
 		WHERE d.rkey = 'self' AND ${visibleRecordSql('d')} ${held}`;
 }
 
 const homeValues = (home: GroupHome | null) => (home ? [home.origin, ...heldParts(home.held)] : []);
+
+/** The accounts `home` holds, as a subquery that takes heldParts' values. */
+const heldIn = (home: GroupHome) =>
+	heldParts(home.held)
+		.map(() => 'SELECT value FROM json_each(?)')
+		.join(' UNION ALL ');
 
 /** The longest a bound value is made: D1 takes at most 2 MB for one. */
 const HELD_PART_CHARS = 1_000_000;
@@ -221,8 +222,14 @@ const containing = (term: string) => `%${term.replace(/[\\%_]/g, (c) => `\\${c}`
 
 /** rsvp.atmo.declaration.listDeclared. Same shape as listRecords, but only the declaration at
  *  rkey `self`, so an account is listed once however many records it writes. `server` lists that
- *  server's groups; `q` the groups whose handle, or whose name as this site cached it, holds it. */
-export async function declaredSource(db: Database, params: URLSearchParams): Promise<RecordSource> {
+ *  server's groups; `q` the groups whose handle, or whose name as this site cached it, holds it.
+ *  `home` is given for this site's own group host's list, which holds only the accounts it holds,
+ *  so each page is a full one. */
+export async function declaredSource(
+	db: Database,
+	params: URLSearchParams,
+	home: GroupHome | null = null
+): Promise<RecordSource> {
 	const conditions = [`r.rkey = 'self'`];
 	const values: string[] = [];
 	const only = serverOrigin(params.get('server'));
@@ -232,6 +239,10 @@ export async function declaredSource(db: Database, params: URLSearchParams): Pro
 			`EXISTS (SELECT 1 FROM identities i WHERE i.did = r.did AND ${serverOf('i')} = ?)`
 		);
 		values.push(only);
+		if (home?.origin === only) {
+			conditions.push(`r.did IN (${heldIn(home)})`);
+			values.push(...heldParts(home.held));
+		}
 	}
 	const term = searchTerm(params.get('q'));
 	if (term) {

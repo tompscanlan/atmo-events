@@ -43,9 +43,13 @@ import {
 	finishGroupLink,
 	GROUP_SESSION_SCOPE,
 	groupClientMetadata,
+	groupHandle,
+	groupSession,
 	groupSignInAvailable,
 	linkAskedCurrentScope,
 	linkedGroups,
+	notePostRefused,
+	postRefused,
 	startGroupLink,
 	unlinkGroup
 } from './sign-in';
@@ -158,6 +162,25 @@ describe('the group client', () => {
 		await latest().options.stores.sessions.set(GROUP as never, {} as never);
 		expect(sessions.ttlOf(`group:session:${ALICE}/${GROUP}`)).toBe(90 * 86_400);
 	});
+
+	it("lets the notes kept beside a link end as the link's session would", async () => {
+		await storedState('s1', { groupDid: GROUP, by: ALICE });
+		await startGroupLink(GROUP, ALICE);
+		latest().client.callback.mockResolvedValue({ session: { did: GROUP }, state: null });
+		await finishGroupLink(new URLSearchParams({ state: 's1', code: 'c', iss: 'x' }), ALICE);
+		await notePostRefused(GROUP, ALICE);
+		expect(sessions.ttlOf(`group:asked:${ALICE}/${GROUP}`)).toBe(90 * 86_400);
+		expect(sessions.ttlOf(`group:post-refused:${ALICE}/${GROUP}`)).toBe(90 * 86_400);
+	});
+
+	it('renews the note of what a link was approved for at each refresh of its session', async () => {
+		await sessions.put(`group:asked:${ALICE}/${GROUP}`, GROUP_SESSION_SCOPE);
+		expect(sessions.ttlOf(`group:asked:${ALICE}/${GROUP}`)).toBeUndefined();
+		await startGroupLink(GROUP, ALICE);
+		await latest().options.stores.sessions.set(GROUP as never, {} as never);
+		expect(await sessions.get(`group:asked:${ALICE}/${GROUP}`, 'text')).toBe(GROUP_SESSION_SCOPE);
+		expect(sessions.ttlOf(`group:asked:${ALICE}/${GROUP}`)).toBe(90 * 86_400);
+	});
 });
 
 describe('startGroupLink', () => {
@@ -174,6 +197,92 @@ describe('startGroupLink', () => {
 		);
 		// The client's own authorization URL, with nothing added: the host keeps no other hint.
 		expect(url.toString()).toBe('https://host.example/oauth/authorize?request_uri=x');
+	});
+
+	it('notes where to go once approved, from a fixed set only', async () => {
+		await startGroupLink(GROUP, ALICE, 'post');
+		expect(latest().client.authorize).toHaveBeenCalledWith(
+			expect.objectContaining({ state: { groupDid: GROUP, by: ALICE, then: 'post' } })
+		);
+		await startGroupLink(GROUP, ALICE, 'https://elsewhere.example/' as never);
+		expect(latest().client.authorize).toHaveBeenLastCalledWith(
+			expect.objectContaining({ state: { groupDid: GROUP, by: ALICE } })
+		);
+	});
+});
+
+describe('finishing a link started to post', () => {
+	const params = (state: string) => new URLSearchParams({ state, code: 'c', iss: 'x' });
+	/** The host approves for `scope`, and the client stores the session, as its callback does. */
+	const approved = (scope: string) => {
+		const { client, options } = latest();
+		client.callback.mockImplementation(async () => {
+			await options.stores.sessions.set(GROUP as never, {} as never);
+			return { session: { did: GROUP, getTokenInfo: vi.fn(async () => ({ scope })) }, state: null };
+		});
+	};
+	const NO_POSTING_SCOPE = `atproto space:org.atgrp.meta?authority=${GROUP}&skey=self&action=read`;
+
+	it('says where to go and whether the approval lets atmo post events as the group', async () => {
+		await storedState('s1', { groupDid: GROUP, by: ALICE, then: 'post' });
+		await startGroupLink(GROUP, ALICE);
+		approved(GROUP_SESSION_SCOPE);
+		expect(await finishGroupLink(params('s1'), ALICE)).toEqual({
+			ok: true,
+			groupDid: GROUP,
+			then: 'post',
+			canPost: true
+		});
+
+		await storedState('s2', { groupDid: GROUP, by: ALICE, then: 'post' });
+		approved(NO_POSTING_SCOPE);
+		expect(await finishGroupLink(params('s2'), ALICE)).toMatchObject({
+			ok: true,
+			groupDid: GROUP,
+			then: 'post',
+			canPost: false
+		});
+	});
+
+	it('keeps no link that lets atmo do nothing for the group: revokes it at the host and forgets it', async () => {
+		await storedState('s1', { groupDid: GROUP, by: ALICE, then: 'post' });
+		await startGroupLink(GROUP, ALICE);
+		approved(NO_POSTING_SCOPE);
+		expect(await finishGroupLink(params('s1'), ALICE)).toEqual({
+			ok: true,
+			groupDid: GROUP,
+			then: 'post',
+			canPost: false,
+			dropped: true
+		});
+		expect(mocks.revoke).toHaveBeenCalledWith(GROUP);
+		expect(sessions.keys().filter((key) => !key.startsWith('group:state:'))).toEqual([]);
+		expect(await linkedGroups(ALICE)).toEqual([]);
+	});
+
+	it('keeps a link that cannot post when it was not asked for to post', async () => {
+		await storedState('s1', { groupDid: GROUP, by: ALICE });
+		await startGroupLink(GROUP, ALICE);
+		approved(NO_POSTING_SCOPE);
+		await finishGroupLink(params('s1'), ALICE);
+		expect(await linkedGroups(ALICE)).toEqual([GROUP]);
+	});
+
+	it('takes no destination it does not know from the stored state', async () => {
+		await storedState('s1', { groupDid: GROUP, by: ALICE, then: '//elsewhere.example' });
+		await startGroupLink(GROUP, ALICE);
+		approved(GROUP_SESSION_SCOPE);
+		expect(await finishGroupLink(params('s1'), ALICE)).toEqual({ ok: true, groupDid: GROUP });
+	});
+
+	it('says where to go after a refusal only to the person who started it', async () => {
+		await storedState('s1', { groupDid: GROUP, by: ALICE, then: 'post' });
+		await startGroupLink(GROUP, ALICE);
+		latest().client.callback.mockRejectedValue(new Error('access_denied'));
+		expect(await finishGroupLink(params('s1'), ALICE)).toMatchObject({ ok: false, then: 'post' });
+
+		await storedState('s2', { groupDid: GROUP, by: ALICE, then: 'post' });
+		expect(await finishGroupLink(params('s2'), BOB)).not.toHaveProperty('then');
 	});
 });
 
@@ -318,6 +427,57 @@ describe('linked groups', () => {
 		await sessions.put('group:state:s1', '{}');
 		expect(await linkedGroups(ALICE)).toEqual([GROUP]);
 		expect(await linkedGroups(BOB)).toEqual(['did:plc:other']);
+	});
+
+	it('remember a post the host refused for the role until the group is linked again or unlinked', async () => {
+		expect(await postRefused(GROUP, ALICE)).toBe(false);
+		await notePostRefused(GROUP, ALICE);
+		expect(await postRefused(GROUP, ALICE)).toBe(true);
+		expect(await postRefused(GROUP, BOB)).toBe(false);
+
+		await storedState('s1', { groupDid: GROUP, by: ALICE });
+		await startGroupLink(GROUP, ALICE);
+		latest().client.callback.mockResolvedValue({ session: { did: GROUP }, state: null });
+		await finishGroupLink(new URLSearchParams({ state: 's1', code: 'c', iss: 'x' }), ALICE);
+		expect(await postRefused(GROUP, ALICE)).toBe(false);
+
+		await notePostRefused(GROUP, ALICE);
+		await unlinkGroup(GROUP, ALICE);
+		expect(await postRefused(GROUP, ALICE)).toBe(false);
+	});
+
+	it('lets the person link the group again after unlinking it, and post as the group through it', async () => {
+		/** Approves at the host: the library stores the session under the group, as it does. */
+		async function link(state: string) {
+			await storedState(state, { groupDid: GROUP, by: ALICE });
+			await startGroupLink(GROUP, ALICE);
+			latest().client.callback.mockImplementation(async () => {
+				await sessions.put(`group:session:${ALICE}/${GROUP}`, JSON.stringify({ state }));
+				return { session: { did: GROUP }, state: null };
+			});
+			const params = new URLSearchParams({ state, code: 'c', iss: 'x' });
+			expect(await finishGroupLink(params, ALICE)).toEqual({ ok: true, groupDid: GROUP });
+		}
+
+		await link('s1');
+		await unlinkGroup(GROUP, ALICE);
+		expect(latest().client.revoke).toHaveBeenCalledWith(GROUP);
+		expect(await linkedGroups(ALICE)).toEqual([]);
+		expect(await groupSession(GROUP, ALICE)).toBeNull();
+
+		await link('s2');
+		expect(await linkedGroups(ALICE)).toEqual([GROUP]);
+		expect(await linkAskedCurrentScope(GROUP, ALICE)).toBe(true);
+		expect(await postRefused(GROUP, ALICE)).toBe(false);
+		const posted = new Response('{}', { status: 200 });
+		const restored = { did: GROUP, handle: vi.fn(async () => posted) };
+		latest().client.restore.mockResolvedValue(restored);
+		const session = await groupSession(GROUP, ALICE);
+		expect(latest().client.restore).toHaveBeenCalledWith(GROUP, { refresh: false });
+		const init = { method: 'POST', body: '{}' };
+		const send = groupHandle(session as never, ALICE);
+		expect(await send('/xrpc/com.atproto.repo.createRecord', init)).toBe(posted);
+		expect(restored.handle).toHaveBeenCalledWith('/xrpc/com.atproto.repo.createRecord', init);
 	});
 
 	it('forgets a link even when the PDS cannot revoke it', async () => {

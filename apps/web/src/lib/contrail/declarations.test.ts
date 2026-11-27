@@ -1,6 +1,7 @@
 // The groups list's reads, against contrail's own tables and indexes as it makes them, so the
 // query plans checked here are the ones the Worker's database would use.
 import { describe, expect, it } from 'vitest';
+import { env } from 'cloudflare:workers';
 import { Contrail, queryRecords, resolveConfig, type Database } from '@atmo-dev/contrail';
 import { createSqliteDatabase } from '@atmo-dev/contrail/sqlite';
 import { servedConfig } from '../contrail.config';
@@ -16,6 +17,7 @@ import {
 	UPCOMING_PER_SERVER,
 	upcomingGroups
 } from '../groups/server/declared';
+import { memoryKV } from '../groups/server/__fixtures__/kv';
 
 const DECLARATION = 'org.atgrp.declaration';
 const EVENT = 'community.lexicon.calendar.event';
@@ -622,6 +624,32 @@ describe('rsvp.atmo.declaration.listDeclared', () => {
 		const steps = plans.flat();
 		expect(steps.filter((step) => /^SCAN i\b/.test(step))).toEqual([]);
 		expect(steps.some((step) => /^SEARCH i (EXISTS )?USING .*\(did=\?\)/.test(step))).toBe(true);
+	});
+
+	it("lists this site's group host's own groups in full pages, only those it holds", async () => {
+		const HOME = 'https://groups.example';
+		const db = await setup();
+		const held: string[] = [];
+		for (let i = 0; i < 60; i++) {
+			const did = `did:plc:h${String(i).padStart(3, '0')}`;
+			await declare(db, did, { pds: HOME, time: 1000 - 2 * i });
+			held.push(did);
+			// An account whose DID document names the host, which the host does not hold.
+			await declare(db, `did:plc:x${String(i).padStart(3, '0')}`, { pds: HOME, time: 999 - 2 * i });
+		}
+		const kv = memoryKV();
+		await kv.put('groups:held-at-host', JSON.stringify({ origin: HOME, dids: held }));
+		Object.assign(env, { GROUP_HOST_URL: `${HOME}/`, OAUTH_SESSIONS: kv });
+		try {
+			const first = await listDeclared(db, { server: HOME });
+			expect(dids(first)).toEqual(held.slice(0, DECLARED_PAGE));
+			const second = await listDeclared(db, { server: HOME }, first.cursor);
+			expect(dids(second)).toEqual(held.slice(DECLARED_PAGE));
+			expect(second.cursor).toBeUndefined();
+		} finally {
+			Reflect.deleteProperty(env, 'GROUP_HOST_URL');
+			Reflect.deleteProperty(env, 'OAUTH_SESSIONS');
+		}
 	});
 
 	it('finds groups by handle or by cached name, in any case, at one server or all', async () => {
