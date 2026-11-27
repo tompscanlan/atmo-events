@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SpaceAccessDenied } from '#lib/spaces/server/space-credential.js';
 import type { SpaceReader } from '#lib/spaces/server/space-read.js';
-import { isMemberAsPerson, readMetaAsPerson } from './person';
+import { isMemberAsPerson, readMetaAsPerson, readRolesAsPerson } from './person';
 
 const GROUP = 'did:plc:group';
 const ALICE = 'did:plc:alice';
@@ -99,5 +99,17 @@ describe('whether the person is a member', () => {
 	it('is not a member when their account is refused', async () => {
 		const denied = new SpaceAccessDenied(MEMBERS, '403 AccountNotAuthorized');
 		expect(await isMemberAsPerson(reader({}, { [MEMBERS]: denied }), GROUP, ALICE)).toBe(false);
+	});
+});
+
+describe("the person's own roles", () => {
+	it('are read from their membership, and null without one', async () => {
+		const read = reader({
+			[`${MEMBERS} org.atgrp.membership/${ALICE}`]: { roles: ['member', 'admin'], createdAt: 'now' }
+		});
+		expect(await readRolesAsPerson(read, GROUP, ALICE)).toEqual(['member', 'admin']);
+		expect(await readRolesAsPerson(read, GROUP, 'did:plc:bob')).toBeNull();
+		const odd = reader({ [`${MEMBERS} org.atgrp.membership/${ALICE}`]: { roles: 'admin' } });
+		expect(await readRolesAsPerson(odd, GROUP, ALICE)).toBeNull();
 	});
 });

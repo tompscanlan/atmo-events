@@ -246,7 +246,7 @@ export type GroupLinkResult =
 			ok: true;
 			groupDid: string;
 			/** Where the link was started to go, with whether the approval lets atmo post events as
-			 *  the group, as the form for a new one asks. */
+			 *  the group, public or members-only, as the form for a new one asks. */
 			then?: LinkDestination;
 			canPost?: boolean;
 			/** Asked for to post, the approval let atmo do nothing for the group, so the link was
@@ -339,10 +339,11 @@ export async function finishGroupLink(
 		() => null
 	);
 	if (scope === null) return { ok: true, groupDid: link.groupDid };
-	const canPost = groupAbilities(scope, link.groupDid).post;
-	// A link that can't post is of no use, and would stay approved for less once an admin lets the
-	// person's role post: they approve afresh instead.
-	if (!canPost) {
+	const can = groupAbilities(scope, link.groupDid);
+	const canPost = can.post || can.membersOnly;
+	// A link that can neither post nor turn members-only events on is of no use, and would stay
+	// approved for less once an admin lets the person's role post: they approve afresh instead.
+	if (!canPost && !can.turnOnMembersOnly) {
 		await unlinkGroup(link.groupDid, link.by);
 		return { ok: true, groupDid: link.groupDid, then: link.then, canPost, dropped: true };
 	}

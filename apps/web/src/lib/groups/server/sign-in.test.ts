@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import type { OAuthClientOptions, StoredState } from '@atcute/oauth-node-client';
 import { memoryKV, type MemoryKV } from './__fixtures__/kv';
+import { CALENDAR_MANAGE_SCOPE_BEFORE } from '../scopes';
 
 const mocks = vi.hoisted(() => ({
 	networkFetch: vi.fn<typeof fetch>(),
@@ -280,6 +281,20 @@ describe('finishing a link started to post', () => {
 		expect(mocks.revoke).toHaveBeenCalledWith(GROUP);
 		expect(sessions.keys().filter((key) => !key.startsWith('group:state:'))).toEqual([]);
 		expect(await linkedGroups(ALICE)).toEqual([]);
+	});
+
+	it('keeps a link that cannot post but may turn members-only events on', async () => {
+		await storedState('s1', { groupDid: GROUP, by: ALICE, then: 'post' });
+		await startGroupLink(GROUP, ALICE);
+		approved(`atproto ${CALENDAR_MANAGE_SCOPE_BEFORE}`);
+		expect(await finishGroupLink(params('s1'), ALICE)).toEqual({
+			ok: true,
+			groupDid: GROUP,
+			then: 'post',
+			canPost: false
+		});
+		expect(mocks.revoke).not.toHaveBeenCalled();
+		expect(await linkedGroups(ALICE)).toEqual([GROUP]);
 	});
 
 	it('keeps a link that cannot post when it was not asked for to post', async () => {
