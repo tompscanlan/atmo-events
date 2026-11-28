@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Button } from '@atmo-dev/kit';
+	import { Button, Modal } from '@atmo-dev/kit';
+	import { EventCard } from '@atmo-dev/kit/events';
 	import { isHttpError } from '@sveltejs/kit';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -15,10 +16,8 @@
 	let failure: string | null = $state(null);
 	/** Private as their link reads it; a visitor sees no private group at all. */
 	let isPrivate = $derived(group.linked ? !group.linked.meta.public : false);
-	/** Someone who linked the group and may do something with it here gets the tools. */
-	let hasTools = $derived(
-		Boolean(group.linked && (group.linked.can.post || group.linked.reapprove))
-	);
+	/** Posting for the group, for someone who linked it, is in one pop-up. */
+	let manageOpen = $state(false);
 	let hasEvents = $derived(
 		data.ongoingEvents.length > 0 || data.upcomingEvents.length > 0 || data.pastEvents.length > 0
 	);
@@ -34,43 +33,65 @@
 			failure =
 				isHttpError(e, 409) || isHttpError(e, 403)
 					? e.body.message
-					: 'That did not work. Try again, or link the group again.';
+					: 'That did not work. Try again, or approve posting for the group again.';
 		} finally {
 			busy = false;
 		}
 	}
 
-	const unlink = () =>
-		act(
+	// Unlink asks first, in a pop-up of its own; from Posting tools, keeping the link goes back to it.
+	let unlinkOpen = $state(false);
+	let backToManage = false;
+	function askUnlink() {
+		backToManage = manageOpen;
+		manageOpen = false;
+		unlinkOpen = true;
+	}
+	function keepLink() {
+		unlinkOpen = false;
+		manageOpen = backToManage;
+	}
+	function unlink() {
+		unlinkOpen = false;
+		return act(
 			() => unlinkGroupSession({ groupDid: group.did }),
 			() => goto(resolve('/(app)/groups'), { invalidateAll: true })
 		);
+	}
 </script>
 
-<!-- For anyone who linked the group: its name, description and who may join, its members, those
-     asking to join and their roles are kept at the group host, and managed there, and the tools
-     link there. The link is to the group host's own site, the origin of the group's PDS, named by
-     its host name: never the group's own address, which may be any website. -->
-{#snippet hostLink(site: { url: string; name: string })}
+<!-- The group's own page at its group host, where its members, roles and settings are managed:
+     on the group host's own site, the origin of the group's PDS, named by its host name, never the
+     group's own address, which may be any website. The host's home page when the group's handle
+     is not known. In a new tab that can't reach back. -->
+{#snippet hostButton(site: { url: string; name: string }, handle: string | null)}
 	<!-- eslint-disable svelte/no-navigation-without-resolve -->
-	<a
-		href={site.url}
+	<Button
+		href={handle ? new URL(`g/${encodeURIComponent(handle)}`, site.url).href : site.url}
 		target="_blank"
 		rel="noopener noreferrer"
-		class="text-accent-600 hover:text-accent-700 dark:text-accent-400 dark:hover:text-accent-300 font-medium transition-colors"
-		>{site.name} <span aria-hidden="true">&nearr;</span></a
+		variant="secondary"
+		size="sm">Manage at {site.name} <span aria-hidden="true">&nearr;</span></Button
 	><!-- eslint-enable svelte/no-navigation-without-resolve -->
 {/snippet}
-{#snippet managedAtHost()}
-	{#if group.linked}
-		<p class="text-base-600 dark:text-base-400 text-sm">
-			The group's name, description and who may join are changed at its group host{#if group.hostSite},
-				{@render hostLink(group.hostSite)}{/if}, as are its members, requests to join and roles.
-		</p>
-	{/if}
+
+<!-- Before each trip to the group host's approval page: what it shows, and the button there,
+     in the host's own words. -->
+{#snippet approvalHint(className: string)}
+	<p class={className}>
+		{group.hostSite?.name ?? 'The group host'} will show what atmo asks to do as {group.name}. Press
+		"Sign it in as {group.name}", then you'll come back here.
+	</p>
 {/snippet}
 
-<!-- A group's page shows it as a host of events, laid out as a person's profile is. -->
+{#snippet sectionHeading(text: string)}
+	<h3 class="text-base-900 dark:text-base-50 text-sm font-semibold">{text}</h3>
+{/snippet}
+
+<!-- A group's page shows it as a host of events, laid out as a person's profile is: who it is, the
+     one thing this person can do, then its events. Someone who linked the group goes to it through
+     the link out to the group host, so its own address, which repeats the handle, is not linked
+     for them. -->
 <div class="px-6 py-1 sm:py-2">
 	<div class="mx-auto max-w-2xl">
 		<GroupHeader
@@ -78,10 +99,25 @@
 			handle={group.handle}
 			description={group.description}
 			website={group.website}
-			home={group.home}
+			home={group.linked ? null : group.home}
 			{isPrivate}
 			eventsCreated={data.eventsCreated}
-		/>
+		>
+			{#snippet actions()}
+				{#if group.linked}
+					{#if group.linked.can.post}
+						<Button
+							size="sm"
+							href={resolve('/(app)/groups/[actor]/events/new', { actor: group.did })}
+							variant="primary">Post an event</Button
+						>
+					{/if}
+					<Button size="sm" variant="secondary" onclick={() => (manageOpen = true)}
+						>Posting tools</Button
+					>
+				{/if}
+			{/snippet}
+		</GroupHeader>
 
 		{#if data.notice}<p role="status" class="text-base-600 dark:text-base-400 mb-6 text-sm">
 				{data.notice}
@@ -90,96 +126,12 @@
 				The group host couldn't be reached through your link just now, so this page shows the group
 				as anyone sees it. Try again shortly.
 			</p>{/if}
-		{#if failure}<p role="alert" class="text-base-950 dark:text-base-50 mb-6 text-sm">
+		{#if failure && !manageOpen}<p
+				role="alert"
+				class="text-base-950 dark:text-base-50 mb-6 text-sm"
+			>
 				{failure}
 			</p>{/if}
-
-		{#if group.linked && hasTools}
-			<section
-				class="rounded-ui border-base-200 dark:border-base-800 mb-10 space-y-4 border p-4"
-				aria-labelledby="group-tools-heading"
-			>
-				<h2 id="group-tools-heading" class="text-base-900 dark:text-base-50 text-sm font-semibold">
-					Group tools
-				</h2>
-				<div class="flex flex-wrap items-center gap-2">
-					{#if group.linked.can.post}
-						<Button
-							href={resolve('/(app)/groups/[actor]/events/new', { actor: group.did })}
-							variant="primary">Post an event</Button
-						>
-					{/if}
-					{#if group.hostSite}
-						<!-- The group host's own site, in a new tab that can't reach back. -->
-						<!-- eslint-disable svelte/no-navigation-without-resolve -->
-						<Button
-							href={group.hostSite.url}
-							target="_blank"
-							rel="noopener noreferrer"
-							variant="secondary"
-							>Group host: {group.hostSite.name} <span aria-hidden="true">&nearr;</span></Button
-						><!-- eslint-enable svelte/no-navigation-without-resolve -->
-					{/if}
-					<Button variant="ghost" disabled={busy} onclick={unlink}>Unlink</Button>
-				</div>
-				{#if group.linked.can.post && data.upcomingEvents.length > 0}
-					<ul class="space-y-2 text-sm" aria-label="Edit events">
-						{#each data.upcomingEvents as event (event.uri)}
-							<li class="flex justify-between gap-3">
-								<span class="truncate">{event.name}</span>
-								<a
-									class="text-accent-600 hover:text-accent-700 dark:text-accent-400 dark:hover:text-accent-300 shrink-0 font-medium transition-colors"
-									href={resolve('/(app)/groups/[actor]/events/[rkey]/edit', {
-										actor: group.did,
-										rkey: event.rkey
-									})}>Edit</a
-								>
-							</li>
-						{/each}
-					</ul>
-				{/if}
-				{@render managedAtHost()}
-				{#if group.linked.reapprove}
-					<form method="POST" action="/oauth/group/link" class="flex flex-wrap items-center gap-3">
-						<input type="hidden" name="group" value={group.did} />
-						<span class="text-base-600 dark:text-base-400 text-sm">
-							Your link was approved before atmo asked for all it can do for a group.
-						</span>
-						<Button type="submit" size="sm" variant="secondary">Approve again</Button>
-					</form>
-				{/if}
-			</section>
-		{:else if group.linked}
-			<div class="mb-10 flex flex-wrap items-center gap-3">
-				<p class="text-base-600 dark:text-base-400 text-sm" role="status">
-					Your role in this group lets you see it here, but not post its events.
-				</p>
-				<Button variant="ghost" disabled={busy} onclick={unlink}>Unlink</Button>
-			</div>
-		{:else if group.atHost && data.signedIn && !group.unreachable}
-			<div class="mb-10 flex flex-wrap items-center gap-3">
-				<form method="POST" action="/oauth/group/link" class="contents">
-					<input type="hidden" name="group" value={group.did} />
-					<Button type="submit" variant="secondary">
-						{group.relink ? 'Link again' : 'Link this group'}
-					</Button>
-					<span class="text-base-600 dark:text-base-400 text-sm">
-						{group.relink
-							? 'Your link to this group stopped working.'
-							: 'If you have a role in this group, link it to post its events.'}
-					</span>
-				</form>
-				<!-- A link the host refuses, or one that broke, can still come off. -->
-				{#if group.hasLink}
-					<Button variant="ghost" disabled={busy} onclick={unlink}>Unlink</Button>
-				{/if}
-			</div>
-		{:else if group.hasLink}
-			<!-- Not at this site's group host any more, so it can't be linked again, only unlinked. -->
-			<div class="mb-10">
-				<Button variant="ghost" disabled={busy} onclick={unlink}>Unlink</Button>
-			</div>
-		{/if}
 
 		<HappeningNow
 			events={data.ongoingEvents}
@@ -191,15 +143,41 @@
 			gridClass="space-y-5"
 		/>
 
+		<!-- Each upcoming event with its own Edit, for a link that may post. -->
 		{#if data.upcomingEvents.length > 0}
-			<HostEventsSection
-				heading="Upcoming Events"
-				events={data.upcomingEvents}
-				actor={group.did}
-				seeAllHref={data.hasMoreUpcoming
-					? resolve('/(app)/p/[actor]/hosting', { actor: group.did })
-					: null}
-			/>
+			<section class="mb-10" aria-labelledby="upcoming-heading">
+				<div class="mb-4 flex items-baseline justify-between">
+					<h2 id="upcoming-heading" class="text-base-900 dark:text-base-50 text-lg font-semibold">
+						Upcoming Events
+					</h2>
+					{#if data.hasMoreUpcoming}
+						<a
+							href={resolve('/(app)/p/[actor]/hosting', { actor: group.did })}
+							class="text-accent-600 hover:text-accent-700 dark:text-accent-400 dark:hover:text-accent-300 text-sm font-medium transition-colors"
+						>
+							See all &rarr;
+						</a>
+					{/if}
+				</div>
+				<ul class="space-y-5">
+					{#each data.upcomingEvents as event (event.uri)}
+						<li data-testid="event">
+							<EventCard {event} actor={group.did} />
+							{#if group.linked?.can.post}
+								<p class="mt-1 flex items-center gap-3 text-xs">
+									<a
+										class="text-accent-600 hover:text-accent-700 dark:text-accent-400 dark:hover:text-accent-300 font-medium transition-colors"
+										href={resolve('/(app)/groups/[actor]/events/[rkey]/edit', {
+											actor: group.did,
+											rkey: event.rkey
+										})}>Edit</a
+									>
+								</p>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			</section>
 		{/if}
 
 		{#if data.pastEvents.length > 0}
@@ -222,5 +200,113 @@
 				</p>
 			</div>
 		{/if}
+
+		<!-- Posting as the group: a quiet line at the foot of the page, for someone signed in. atmo
+		     can't tell which roles post, so pressing it goes to the group host, and on to a new event if
+		     what is approved there lets atmo post. -->
+		{#if !group.linked && group.atHost && data.signedIn && !group.unreachable}
+			{@const host = group.hostSite?.name ?? 'the group host'}
+			<div
+				class="border-base-200 dark:border-base-800 text-base-600 dark:text-base-400 mb-10 flex flex-wrap items-center gap-x-2 gap-y-1 border-t pt-4 text-sm"
+			>
+				{#if group.relink}
+					<form method="POST" action="/oauth/group/link" class="contents">
+						<input type="hidden" name="group" value={group.did} />
+						<input type="hidden" name="then" value="post" />
+						<span>Posting for this group stopped working at {host}.</span>
+						<Button type="submit" variant="link" size="sm">Approve again</Button>
+					</form>
+				{:else}
+					<form method="POST" action="/oauth/group/link" class="contents">
+						<input type="hidden" name="group" value={group.did} />
+						<input type="hidden" name="then" value="post" />
+						<span>Do you post events for this group?</span>
+						<Button type="submit" variant="link" size="sm">Post an event</Button>
+					</form>
+				{/if}
+				{@render approvalHint('w-full')}
+				<!-- A link the host refuses, or one that broke, can still come off. -->
+				{#if group.hasLink}
+					<Button variant="link" size="sm" disabled={busy} onclick={askUnlink}>Unlink</Button>
+				{/if}
+				{#if !group.relink}
+					<details class="w-full">
+						<summary class="hover:text-base-800 dark:hover:text-base-200 cursor-pointer"
+							>Why you approve this at {host}</summary
+						>
+						<p class="mt-1">
+							{host} asks each person once to approve atmo posting for the group. It only works if your
+							role in the group allows posting. Seeing its events never needs it.
+						</p>
+					</details>
+				{/if}
+			</div>
+		{:else if !group.linked && group.hasLink}
+			<!-- Not reachable, or not at this site's group host any more, so it can't be linked again,
+			     only unlinked. -->
+			<div class="border-base-200 dark:border-base-800 mb-10 border-t pt-4">
+				<Button variant="link" size="sm" disabled={busy} onclick={askUnlink}>Unlink</Button>
+			</div>
+		{/if}
 	</div>
 </div>
+
+{#if group.linked}
+	{@const linked = group.linked}
+	<Modal bind:open={manageOpen} title="Posting tools for {group.name}">
+		<div class="space-y-6">
+			{#if failure}<p role="alert" class="text-base-950 dark:text-base-50 text-sm">
+					{failure}
+				</p>{/if}
+
+			<section aria-label="At the group host" class="space-y-2">
+				{@render sectionHeading('Members, requests to join, roles, name, description')}
+				<div class="flex flex-wrap items-center gap-3">
+					<p class="text-base-600 dark:text-base-400 text-sm">
+						These are changed at the group host.
+					</p>
+					{#if group.hostSite}{@render hostButton(group.hostSite, group.handle)}{/if}
+				</div>
+			</section>
+
+			<section aria-label="Your link" class="space-y-2">
+				{@render sectionHeading('Your link')}
+				<p class="text-base-600 dark:text-base-400 text-sm" role="status">
+					{#if linked.can.post}
+						Your link is your approval at {group.hostSite?.name ?? 'the group host'} for atmo to post
+						events as this group. Unlink to stop.
+					{:else}
+						Your link is your approval at {group.hostSite?.name ?? 'the group host'} for atmo to post
+						as this group, but your role in it doesn't include posting events. An admin can change your
+						role at the group host.
+					{/if}
+				</p>
+				{#if linked.reapprove}
+					<form method="POST" action="/oauth/group/link" class="flex flex-wrap items-center gap-3">
+						<input type="hidden" name="group" value={group.did} />
+						<span class="text-base-600 dark:text-base-400 text-sm">
+							Your link was approved before atmo asked for all it can do for a group.
+						</span>
+						<Button type="submit" size="sm" variant="secondary">Approve again</Button>
+					</form>
+					{@render approvalHint('text-base-600 dark:text-base-400 text-sm')}
+				{/if}
+				<Button size="sm" variant="ghost" disabled={busy} onclick={askUnlink}>Unlink</Button>
+			</section>
+		</div>
+	</Modal>
+{/if}
+
+{#if group.hasLink || group.linked}
+	<Modal bind:open={unlinkOpen} title="Unlink {group.name}?">
+		<p class="text-base-600 dark:text-base-400 text-sm leading-relaxed">
+			This ends only your own link, so atmo stops posting as this group for you. The group, its
+			events, its members and other people's links stay as they are. You can approve posting again
+			from this page.
+		</p>
+		<div class="mt-6 flex justify-end gap-2">
+			<Button variant="secondary" onclick={keepLink}>Keep the link</Button>
+			<Button disabled={busy} onclick={unlink}>Unlink</Button>
+		</div>
+	</Modal>
+{/if}
