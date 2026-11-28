@@ -9,6 +9,7 @@ import {
 import { getServerClient } from '#lib/contrail/index.js';
 import { cachedRead } from '#lib/server/edge-cache.js';
 import { dedupeByUri } from '#lib/dedupe-by-uri.js';
+import { groupsEnabled } from '#lib/groups/server/enabled.js';
 import { holdsGuestGrant, holdsHostGrant } from '#lib/private-events/scopes.js';
 import { privateEventsBeta } from '#lib/private-events/server/beta.js';
 import { callerSession } from '#lib/private-events/server/caller.js';
@@ -27,24 +28,40 @@ const GLOBAL_CACHE_TTL_S = 60;
  *  their public ones alone. */
 const PRIVATE_EVENTS_WAIT_MS = 4000;
 
+/** How long before that wait ends a group still being read is left out, so the rest are shown. */
+const GROUP_EVENTS_MARGIN_MS = 500;
+
 /** Their own private events, hosted or answered, for Your events: only with private events and their
- *  beta on, and a grant to read them. Null when there are none to add. `incomplete` when some may be
- *  missing: a read failed or ran out of time, or there were more than were listed. The page never
- *  waits long or fails for them. */
+ *  beta on, and a grant to read them. With groups on and a grant to act for them in groups, also
+ *  the members-only events of their groups they are going to or interested in, beta or not. Null
+ *  when there are none to add. `incomplete` when some private ones may be missing: a read failed
+ *  or ran out of time, or there were more than were listed; a group's that could not be read are
+ *  left out without it. The page never waits long or fails for them. */
 async function ownPrivateEvents(
 	locals: App.Locals
 ): Promise<{ events: MyPrivateEvent[]; incomplete: boolean } | null> {
-	if (!locals.did || !privateEventsEnabled()) return null;
+	if (!locals.did) return null;
+	const privateOn = privateEventsEnabled();
+	const groupsOn = groupsEnabled();
+	if (!privateOn && !groupsOn) return null;
+	const deadline = Date.now() + PRIVATE_EVENTS_WAIT_MS - GROUP_EVENTS_MARGIN_MS;
 	// The session and its grant are known here; only the beta setting is on their server, so it is
 	// asked last, and someone without a grant costs this page nothing.
 	let betaOn = false;
 	const read = async () => {
 		const caller = await callerSession(locals.session ?? null);
 		if (!caller) return null;
-		if (!holdsGuestGrant(caller.scope) && !holdsHostGrant(caller.scope, caller.did)) return null;
-		if (!(await privateEventsBeta(locals))) return null;
-		betaOn = true;
-		const { events, incomplete } = await myPrivateEvents(caller);
+		const guest = holdsGuestGrant(caller.scope);
+		const groups = groupsOn && guest;
+		const granted = guest || holdsHostGrant(caller.scope, caller.did);
+		betaOn = privateOn && granted && (await privateEventsBeta(locals));
+		if (!betaOn && !groups) return null;
+		const { events, incomplete } = await myPrivateEvents(caller, {
+			privateEvents: betaOn,
+			groups,
+			groupsBy: deadline,
+			keepGoing: (reading) => waitUntil(reading.catch(() => {}))
+		});
 		return { events, incomplete };
 	};
 	// Kept going past the wait: a Worker cuts off what a response leaves running, which could leave
@@ -141,7 +158,8 @@ export const load: PageServerLoad = async ({ locals, setHeaders }) => {
 		globalPromise,
 		ownPrivateEvents(locals)
 	]);
-	// Their own private events join their public ones, seen only by them, so this page is kept nowhere.
+	// Their own private events, and their groups' members-only ones, join their public ones, seen only
+	// by them, so this page is kept nowhere.
 	let myEvents: { upcoming: typeof publicOnes.upcoming; past: typeof publicOnes.past } = publicOnes;
 	let privateLinks: Record<string, PrivateLink> = {};
 	if (ownPrivate && ownPrivate.events.length > 0) {

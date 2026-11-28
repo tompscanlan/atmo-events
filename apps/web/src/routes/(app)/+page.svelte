@@ -21,7 +21,16 @@
 
 {#snippet yourEvent(event: (typeof data.myUpcoming)[number])}
 	{@const link = data.privateLinks?.[event.uri]}
-	{#if link}
+	{#if link?.group}
+		{@const noteId = privateNoteId(event.uri)}
+		{@const label = `Members-only event · ${link.group.name}`}
+		<div data-testid="your-members-only-event" {@attach describeLinkBy(noteId)}>
+			<EventCard {event} href={link.href} />
+			<p id={noteId} class="text-base-600 dark:text-base-400 mt-1 text-xs">
+				<Icon img={LockKeyhole} size={12} class="mr-1 inline align-[-2px]" />{label}
+			</p>
+		</div>
+	{:else if link}
 		{@const noteId = privateNoteId(event.uri)}
 		<div data-testid="your-private-event" {@attach describeLinkBy(noteId)}>
 			<EventCard {event} href={link.href} mediaUrl={pictureUrl(event.rkey)} />
