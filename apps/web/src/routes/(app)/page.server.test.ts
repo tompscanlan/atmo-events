@@ -26,10 +26,13 @@ vi.mock('#lib/private-events/server/beta.js', () => ({
 }));
 vi.mock('#lib/private-events/server/caller.js', () => ({ callerSession: vi.fn(async () => null) }));
 vi.mock('#lib/private-events/server/events.js', () => ({ myPrivateEvents: vi.fn() }));
+// Groups: off unless a test turns them on.
+vi.mock('#lib/groups/server/enabled.js', () => ({ groupsEnabled: vi.fn(() => false) }));
 
 import { waitUntil } from 'cloudflare:workers';
 import { load } from './+page.server';
 import { GUEST_SCOPE } from '#lib/private-events/scopes.js';
+import { groupsEnabled } from '#lib/groups/server/enabled.js';
 import { privateEventsBeta } from '#lib/private-events/server/beta.js';
 import { callerSession } from '#lib/private-events/server/caller.js';
 import { privateEventsEnabled } from '#lib/private-events/server/enabled.js';
@@ -45,7 +48,7 @@ type LoadResult = {
 	handles: Record<string, string>;
 	myUpcoming: { name: string }[];
 	myPast: unknown[];
-	privateLinks: Record<string, { href: string }>;
+	privateLinks: Record<string, { href: string; group?: { name: string | null } }>;
 	privateEventsIncomplete: boolean;
 };
 
@@ -247,5 +250,89 @@ describe('your own private events in Your events', () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+});
+
+describe('the members-only events of their groups in Your events', () => {
+	const BOB = 'did:plc:bobbobbobbobbobbobbobbobbo';
+	const CAROL = 'did:plc:carolcarolcarolcarolcarol';
+	const supper = {
+		uri: 'at:space/did:plc:group/community.lexicon.calendar.collection/self/did:plc:group/community.lexicon.calendar.event/3lsupper',
+		did: 'did:plc:group',
+		rkey: '3lsupper',
+		name: 'Members supper',
+		startsAt: new Date(Date.now() + 86400000).toISOString(),
+		createdAt: '2026-11-01T00:00:00Z'
+	};
+	const SUPPER_HREF = '/groups/did%3Aplc%3Agroup/events/3lsupper';
+	const as = (did: string | null) => {
+		vi.mocked(callerSession).mockResolvedValue(did ? ({ did, scope: GUEST_SCOPE } as never) : null);
+		const setHeaders = vi.fn();
+		const event = { locals: { did, session: did ? {} : null }, setHeaders };
+		return { event: event as unknown as Parameters<typeof load>[0], setHeaders };
+	};
+	beforeEach(() => {
+		vi.mocked(groupsEnabled).mockReturnValue(true);
+		vi.mocked(privateEventsEnabled).mockReturnValue(false);
+		vi.mocked(privateEventsBeta).mockResolvedValue(false);
+		// Bob is going to the group's supper; nobody else is.
+		vi.mocked(myPrivateEvents).mockImplementation(async (caller, wanted) => ({
+			events:
+				caller.did === BOB && wanted?.groups
+					? [{ event: supper, href: SUPPER_HREF, group: { name: 'Knitters' } }]
+					: [],
+			incomplete: false
+		}));
+	});
+
+	it('lists one they are going to, linked under the group, and keeps the page from any cache', async () => {
+		const { event, setHeaders } = as(BOB);
+		const data = (await load(event)) as unknown as LoadResult;
+		expect(data.myUpcoming.map((e) => e.name)).toEqual(['Members supper']);
+		expect(data.privateLinks).toEqual({
+			[supper.uri]: { href: SUPPER_HREF, group: { name: 'Knitters' } }
+		});
+		expect(setHeaders).toHaveBeenCalledWith({ 'cache-control': 'private, no-store' });
+		expect(data.privateEventsIncomplete).toBe(false);
+	});
+
+	it('reads them without the private-events beta, and reads no private events then', async () => {
+		vi.mocked(privateEventsEnabled).mockReturnValue(true);
+		vi.mocked(privateEventsBeta).mockResolvedValue(false);
+		const data = (await load(as(BOB).event)) as unknown as LoadResult;
+		expect(data.myUpcoming.map((e) => e.name)).toEqual(['Members supper']);
+		expect(myPrivateEvents).toHaveBeenCalledWith(
+			expect.objectContaining({ did: BOB }),
+			expect.objectContaining({ privateEvents: false, groups: true })
+		);
+	});
+
+	it('reads none without their grant to act for them in groups', async () => {
+		const { event } = as(BOB);
+		vi.mocked(callerSession).mockResolvedValue({ did: BOB, scope: 'atproto' } as never);
+		const data = (await load(event)) as unknown as LoadResult;
+		expect(myPrivateEvents).not.toHaveBeenCalled();
+		expect(data.myUpcoming).toEqual([]);
+	});
+
+	it("never shows one in another person's home page, a signed-out one, or the shared list and its cache", async () => {
+		await load(as(BOB).event);
+		const carol = (await load(as(CAROL).event)) as unknown as LoadResult;
+		const signedOut = (await load(as(null).event)) as unknown as LoadResult;
+		// Each person's are read with their own sign-in.
+		expect(vi.mocked(myPrivateEvents).mock.calls.map(([caller]) => caller.did)).toEqual([
+			BOB,
+			CAROL
+		]);
+		for (const data of [carol, signedOut]) {
+			expect(JSON.stringify(data)).not.toContain('Members supper');
+			expect(data.privateLinks).toEqual({});
+		}
+		// The shared list is the same for everyone, and holds none of it.
+		expect(vi.mocked(cachedRead).mock.calls.map(([key]) => key)).toEqual(
+			Array(3).fill('home:discoverable')
+		);
+		const cached = await Promise.all(vi.mocked(cachedRead).mock.results.map((r) => r.value));
+		expect(JSON.stringify(cached)).not.toContain('Members supper');
 	});
 });

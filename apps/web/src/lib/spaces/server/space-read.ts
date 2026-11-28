@@ -11,6 +11,7 @@ import {
 	type SpaceHolder,
 	type SpaceHosts
 } from './space-credential';
+import { spaceRecordUri } from '../uri';
 import { answerError, answerIsRecordNotFound, readXrpc } from './xrpc';
 
 export interface SpaceRecord {
@@ -39,7 +40,21 @@ export interface SpaceReader {
 	): Promise<Uint8Array<ArrayBuffer> | null>;
 }
 
+/** A reader that also lists. */
+export interface SpaceListReader extends SpaceReader {
+	/** One page of a repo's records of `collection` in the space, as many as `limit`; none when the
+	 *  repo has none there. Not authenticated: `listRecords` carries no MAC, so a value read here is
+	 *  only a pointer, to be read again with `get` before it is shown. */
+	list(query: {
+		space: string;
+		repo: string;
+		collection: string;
+		limit: number;
+	}): Promise<SpaceRecord[]>;
+}
+
 const LIST_WRITERS = 'com.atproto.space.listWriters';
+const LIST_RECORDS = 'com.atproto.space.listRecords';
 const GET_BLOB = 'com.atproto.space.getBlob';
 const LIST_WRITERS_LIMIT = 100;
 // Each entry is a repo's latest state, in the order of the space's revisions; the other kind,
@@ -85,7 +100,7 @@ async function readUpTo(res: Response, limit: number): Promise<Uint8Array<ArrayB
 export function credentialSpaceReader(
 	holder: SpaceHolder,
 	hosts: SpaceHosts = didSpaceHosts
-): SpaceReader {
+): SpaceListReader {
 	// By space, so reads that start together share one exchange and a refusal reaches them all.
 	const credentials = new Map<string, Promise<SpaceCredential>>();
 	const send = async (space: string, call: SpaceCall) => {
@@ -115,6 +130,30 @@ export function credentialSpaceReader(
 			// `getRecord` returns `uri` without `collection` and `rkey`. The URI, MAC and CID are checked.
 			const { uri, cid, value } = answer.data;
 			return { uri: String(uri), cid: String(cid), rkey: query.rkey, value: asRecord(value) };
+		},
+		async list({ space, repo, collection, limit }) {
+			const answer = await ask(space, {
+				host: await hosts.repoHost(repo),
+				audience: repo,
+				nsid: LIST_RECORDS,
+				query: { space, repo, collection, limit: String(limit) }
+			});
+			if (answerIsRecordNotFound(answer)) return [];
+			if (!answer.ok) throw answerError(LIST_RECORDS, answer);
+			const listed = Array.isArray(answer.data.records) ? answer.data.records : [];
+			const records: SpaceRecord[] = [];
+			for (const entry of listed) {
+				const { collection: of, rkey, cid, value } = asRecord(entry);
+				// A host that ignored the filter must not turn other records into these.
+				if (of !== collection || typeof rkey !== 'string') continue;
+				records.push({
+					uri: spaceRecordUri(space, repo, collection, rkey),
+					cid: typeof cid === 'string' ? cid : '',
+					rkey,
+					value: asRecord(value)
+				});
+			}
+			return records;
 		},
 		async writers(space) {
 			const authority = spaceAuthority(space);
