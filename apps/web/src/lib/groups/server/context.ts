@@ -8,7 +8,8 @@ import type { CallerSession } from '#lib/private-events/server/caller.js';
 import type { SpaceReader } from '#lib/spaces/server/space-read.js';
 import {
 	isSpaceAccessDenied,
-	type SpaceAccessDenied
+	type SpaceAccessDenied,
+	type SpaceHosts
 } from '#lib/spaces/server/space-credential.js';
 import {
 	ACTOR_GROUPS_NSID,
@@ -135,6 +136,9 @@ export interface LinkedGroup {
 export interface GroupWriter {
 	did: string;
 	handle: XrpcHandle;
+	/** Where the group's spaces are read through the link: the host it was approved at, never one
+	 *  its DID document names since (`linkSpaces`). */
+	spaces: SpaceHosts;
 }
 
 /** The longest a page waits on the reads through a link, every call in them together: each call
@@ -590,7 +594,12 @@ async function linkedWriter(
 	if (!session) error(404, GROUP_NOT_FOUND);
 	const group = await resolveGroup(groupDid);
 	if (!group || (await linkStillAtHost(session, group)) === false) error(404, GROUP_NOT_FOUND);
-	return { writer: { did: groupDid, handle: groupHandle(session, callerDid) }, session };
+	const writer = {
+		did: groupDid,
+		handle: groupHandle(session, callerDid),
+		spaces: linkSpaces(session)
+	};
+	return { writer, session };
 }
 
 /** As `requireGroupWriter`, with what the scope the host granted the link lets it do, as the page

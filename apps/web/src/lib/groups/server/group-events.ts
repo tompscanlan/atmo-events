@@ -8,7 +8,6 @@
 // role whose own record lets it post the group's public events.
 import * as v from '@atcute/lexicons/validations';
 import {
-	didSpaceHosts,
 	exchangeSpaceCredential,
 	fetchWithCredential,
 	isSpaceAccessDenied,
@@ -245,7 +244,7 @@ function checkedPolicy(
 async function checkSpace(
 	writer: GroupWriter,
 	space: string,
-	hosts: SpaceHosts = didSpaceHosts
+	hosts: SpaceHosts = writer.spaces
 ): Promise<CheckedSpace> {
 	let found: Record<string, unknown>;
 	try {
@@ -294,7 +293,7 @@ const shown = ({ state, posters, space }: CheckedSpace): CalendarSpace => ({
  *  them on again looks afresh. Nothing is made by looking. */
 export async function readCalendarSpace(
 	writer: GroupWriter,
-	hosts: SpaceHosts = didSpaceHosts
+	hosts: SpaceHosts = writer.spaces
 ): Promise<CalendarSpace> {
 	const own = calendarSpaceUri(writer.did);
 	const remembered = await rememberedCalendar(writer.did);
@@ -306,7 +305,7 @@ export async function readCalendarSpace(
 
 export async function calendarSpaceState(
 	writer: GroupWriter,
-	hosts: SpaceHosts = didSpaceHosts
+	hosts: SpaceHosts = writer.spaces
 ): Promise<CalendarSpaceState> {
 	return (await readCalendarSpace(writer, hosts)).state;
 }
@@ -475,7 +474,7 @@ function candidates(groupDid: string, indexed: Map<string, string>): string[] {
 export async function turnOnMembersOnly(
 	writer: GroupWriter,
 	holders: SpaceHolder[] = [],
-	hosts: SpaceHosts = didSpaceHosts
+	hosts: SpaceHosts = writer.spaces
 ): Promise<CalendarSpace> {
 	const remembered = await rememberedCalendar(writer.did);
 	if (remembered) {
@@ -584,7 +583,7 @@ export async function putMembersOnlyEvent(
 export async function refuseMembersOnlyKey(
 	writer: GroupWriter,
 	rkey: string,
-	hosts: SpaceHosts = didSpaceHosts
+	hosts: SpaceHosts = writer.spaces
 ): Promise<void> {
 	const remembered = await rememberedCalendar(writer.did);
 	let found: SpaceRecord | null;
@@ -625,7 +624,7 @@ export async function deleteMembersOnlyEvent(writer: GroupWriter, rkey: string):
 export async function readMembersOnlyEventAsGroup(
 	writer: GroupWriter,
 	rkey: string,
-	hosts: SpaceHosts = didSpaceHosts
+	hosts: SpaceHosts = writer.spaces
 ): Promise<SpaceRecord | null> {
 	try {
 		return await credentialSpaceReader({ handle: writer.handle }, hosts).get({
@@ -644,7 +643,7 @@ export async function readMembersOnlyEventAsGroup(
  *  shows one of its events as members-only. */
 export async function calendarPrivacyAsGroup(
 	writer: GroupWriter,
-	hosts: SpaceHosts = didSpaceHosts
+	hosts: SpaceHosts = writer.spaces
 ): Promise<CalendarPrivacy> {
 	const reader = credentialSpaceReader({ handle: writer.handle }, hosts);
 	return readCalendarPrivacy(reader, writer.did, await chosenCalendar(writer.did));
