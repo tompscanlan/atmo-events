@@ -40,6 +40,7 @@ vi.mock('#lib/contrail/ongoing.js', async (importActual) => ({
 }));
 vi.mock('#lib/server/profile-counts.js', () => ({ getProfileCounts: mocks.getProfileCounts }));
 vi.mock('#lib/contrail/index.js', () => ({ getServerClient: () => ({}) }));
+import { CONFIRMED_GROUPS_SCOPE, JOIN_SCOPES } from '#lib/groups/scopes.js';
 import { GUEST_SCOPE } from '#lib/private-events/scopes.js';
 import { SpaceAccessDenied } from '#lib/spaces/server/space-credential.js';
 import { load } from './+page.server';
@@ -164,6 +165,21 @@ describe('a group page', () => {
 		mocks.callerSession.mockResolvedValue({ did: ALICE, scope: 'atproto', handle: vi.fn() });
 		mocks.groupView.mockResolvedValue({ did: GROUP, name: 'Knitters', askAccess: false });
 		expect((await load(request(`?asked=${ALICE}`, ALICE))).access).toBeNull();
+	});
+
+	it('has a join ask first of a sign-in granted before it listed their groups, not of one granted all', async () => {
+		const granted = (scopes: readonly string[]) => ({
+			did: ALICE,
+			scope: ['atproto', ...scopes].join(' '),
+			handle: vi.fn()
+		});
+		mocks.groupView.mockResolvedValue({ did: GROUP, name: 'Knitters', askAccess: false });
+		mocks.callerSession.mockResolvedValue(
+			granted(JOIN_SCOPES.filter((scope) => scope !== CONFIRMED_GROUPS_SCOPE))
+		);
+		expect(await load(request('', ALICE))).toMatchObject({ access: null, joinAsks: true });
+		mocks.callerSession.mockResolvedValue(granted(JOIN_SCOPES));
+		expect((await load(request('', ALICE))).joinAsks).toBe(false);
 	});
 });
 

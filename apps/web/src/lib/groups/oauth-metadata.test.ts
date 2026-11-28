@@ -52,7 +52,8 @@ describe("a person's sign-in permissions, with groups", () => {
 			'space:org.atgrp.members?authority=*&skey=self&collection=org.atgrp.confirmation&action=read&action=create&action=delete',
 			'rpc?lxm=org.atgrp.requestJoin&lxm=org.atgrp.cancelJoinRequest&lxm=org.atgrp.leaveGroup&aud=*',
 			'rpc:org.atgrp.internal.getActorGroups?aud=*',
-			'rpc:org.atgrp.internal.getJoinRequest?aud=*'
+			'rpc:org.atgrp.internal.getJoinRequest?aud=*',
+			'space:org.atgrp.members?authority=*&action=read_self'
 		];
 		expect(await declared({ groupHost: 'https://host.example' })).toEqual([
 			...scopes,
