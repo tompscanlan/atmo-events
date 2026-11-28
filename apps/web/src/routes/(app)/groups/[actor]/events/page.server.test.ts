@@ -6,7 +6,9 @@ const mocks = vi.hoisted(() => ({
 	getEventRecordFromContrail: vi.fn(),
 	requireGroupWriter: vi.fn(),
 	calendarSpaceState: vi.fn(),
-	readMembersOnlyEventAsGroup: vi.fn()
+	readMembersOnlyEventAsGroup: vi.fn(),
+	membersOnlyOnApproval: vi.fn(),
+	callerSession: vi.fn()
 }));
 vi.mock('#lib/groups/server/context.js', async (importActual) => ({
 	...(await importActual<typeof import('#lib/groups/server/context.js')>()),
@@ -15,8 +17,11 @@ vi.mock('#lib/groups/server/context.js', async (importActual) => ({
 }));
 vi.mock('#lib/groups/server/group-events.js', () => ({
 	calendarSpaceState: mocks.calendarSpaceState,
-	readMembersOnlyEventAsGroup: mocks.readMembersOnlyEventAsGroup
+	readMembersOnlyEventAsGroup: mocks.readMembersOnlyEventAsGroup,
+	membersOnlyOnApproval: mocks.membersOnlyOnApproval
 }));
+vi.mock('#lib/groups/server/person.js', () => ({ personReader: () => ({}) }));
+vi.mock('#lib/private-events/server/caller.js', () => ({ callerSession: mocks.callerSession }));
 vi.mock('#lib/contrail/index.js', () => ({ getServerClient: () => ({}) }));
 vi.mock('#lib/contrail.js', () => ({
 	getEventRecordFromContrail: mocks.getEventRecordFromContrail,
@@ -129,6 +134,23 @@ describe('members-only events, from the editor', () => {
 		mocks.calendarSpaceState.mockResolvedValue(state);
 		const data = (await newEvent(request())) as { membersOnlyUnavailable: string };
 		expect(data.membersOnlyUnavailable).toContain(words);
+	});
+
+	it('says to approve once more only to a link approved before they were on whose role may post them', async () => {
+		const why = async () =>
+			((await newEvent(request())) as { membersOnlyUnavailable: string }).membersOnlyUnavailable;
+		mocks.groupView.mockResolvedValue(admin({}));
+		mocks.callerSession.mockResolvedValue({ did: 'did:plc:alice', scope: 'atproto' });
+		mocks.membersOnlyOnApproval.mockResolvedValue('ready');
+		expect(await why()).toBe(
+			'Members-only events need one more approval at the group host. Finish it in Posting tools.'
+		);
+		const role = "Your role in this group doesn't let you post members-only events.";
+		mocks.membersOnlyOnApproval.mockResolvedValue('no-role');
+		expect(await why()).toBe(role);
+		mocks.membersOnlyOnApproval.mockResolvedValue(null);
+		expect(await why()).toBe(role);
+		expect(mocks.calendarSpaceState).not.toHaveBeenCalled();
 	});
 
 	it('opens a members-only event to edit, read whole as the group, where the index has none', async () => {
