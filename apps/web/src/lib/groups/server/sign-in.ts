@@ -95,7 +95,8 @@ const ASKED_BEFORE = new Set(
 	])
 );
 
-/** A loopback client cannot have a second client_id, and only one group host is served. */
+/** A loopback client cannot have a second client_id. One client serves every group host: it finds
+ *  each group's host from the group's DID. */
 export function groupSignInAvailable(): boolean {
 	return Boolean(
 		env.OAUTH_PUBLIC_URL && env.CLIENT_ASSERTION_KEY && env.OAUTH_SESSIONS && groupsEnabled()

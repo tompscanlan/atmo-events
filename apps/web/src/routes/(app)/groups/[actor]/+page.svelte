@@ -551,7 +551,7 @@
 		<!-- Posting as the group, offered only to its members, since only they can hold a role that
 		     posts: a quiet line at the foot of the page. atmo can't tell which roles post, so pressing it
 		     goes to the group host, and on to a new event if what is approved there lets atmo post. -->
-		{#if !group.linked && group.atHost && data.signedIn && !group.unreachable && (group.relink || group.member === true || group.hasLink)}
+		{#if !group.linked && group.canAct && data.signedIn && !group.unreachable && (group.relink || group.member === true || group.hasLink)}
 			{@const host = group.hostSite?.name ?? 'the group host'}
 			<div
 				class="border-base-200 dark:border-base-800 text-base-600 dark:text-base-400 mb-10 flex flex-wrap items-center gap-x-2 gap-y-1 border-t pt-4 text-sm"
