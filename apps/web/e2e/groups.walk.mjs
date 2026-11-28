@@ -1614,6 +1614,221 @@ step(
 	{ needs: ['edit-event'] }
 );
 
+// ---------- the app's own lists of events: a group's public event beside everyone's ----------
+const homeUrl = () => `${ATMO}/`;
+const allUpcomingUrl = () => `${ATMO}/events?filter=all`;
+const popularUrl = () => `${ATMO}/events`;
+const searchUrl = (term) => `${ATMO}/search?${new URLSearchParams({ q: term })}`;
+/** The row a list on `page` shows for the event at `rkey` (an event card: a link to the event),
+ *  after pressing "Load more" up to `more` times: its text, its address, its pictures. */
+async function eventRow(page, rkey, more = 0) {
+	for (let i = 0; ; i++) {
+		const row = page.locator(`main a[href*="/e/${rkey}"]`).first();
+		if (await row.count())
+			return {
+				text: (await row.innerText()).replace(/\s+/g, ' ').trim(),
+				href: await row.getAttribute('href'),
+				pictures: await row.locator('img').count()
+			};
+		const button = page.getByRole('button', { name: /^load more$/i });
+		if (i >= more || !(await button.count())) return null;
+		await button.click();
+		await settle(page);
+	}
+}
+const yourEventsSection = (page) =>
+	page.locator('section', { has: page.getByRole('heading', { name: /^your events$/i }) });
+/** How many links in each of the app's lists carry `name`, as `page` sees them: the home page's
+ *  "Your events" and the whole home page, all upcoming events (through "Load more"), a search by it. */
+async function inTheLists(page, name) {
+	const links = (scope) => scope.locator('a', { hasText: name }).count();
+	await page.goto(homeUrl(), { waitUntil: 'networkidle' });
+	const out = {
+		yourEvents: await links(yourEventsSection(page)),
+		home: await links(page.locator('main'))
+	};
+	await page.goto(allUpcomingUrl(), { waitUntil: 'networkidle' });
+	for (let i = 0; i < 8; i++) {
+		const more = page.getByRole('button', { name: /^load more$/i });
+		if (!(await more.count())) break;
+		await more.click();
+		await settle(page);
+	}
+	out.all = await links(page.locator('main'));
+	await page.goto(searchUrl(name), { waitUntil: 'networkidle' });
+	out.search = await links(page.locator('main'));
+	return out;
+}
+/** A calendar feed's text with its folded lines joined again. */
+const unfolded = (text) => text.replace(/\r?\n[ \t]/g, '');
+
+step(
+	'link',
+	'a-visitor-finds-the-event-in-search-and-all-upcoming',
+	async (t) => {
+		const { anon } = S.pages;
+		const g = S.groups.g1;
+		const indexed = await until(
+			async () => {
+				await runCron();
+				return (await getJson(searchUrl(RENAMED))).text.includes(`/e/${S.rkey}`);
+			},
+			(x) => x,
+			30,
+			2000
+		);
+		await anon.goto(searchUrl(RENAMED), { waitUntil: 'networkidle' });
+		const found = await eventRow(anon, S.rkey);
+		check('signed out, a search for its title finds it', indexed.ok && found, anon.url());
+		await anon.screenshot({ path: shotPath('search') }).catch(() => {});
+		if (found)
+			note(
+				`its search row reads "${found.text}", ${found.pictures} picture(s), linking to ${found.href}; names the group by handle: ${found.text.includes(g.handle)}, by name: ${found.text.includes(NAME)}`
+			);
+		await anon.goto(allUpcomingUrl(), { waitUntil: 'networkidle' });
+		const all = await eventRow(anon, S.rkey, 8);
+		t.shot = anon;
+		check('all upcoming events (/events, "All") lists it', all, anon.url());
+		if (all)
+			note(
+				`its row there reads "${all.text}", ${all.pictures} picture(s), linking to ${all.href}; names the group by handle: ${all.text.includes(g.handle)}, by name: ${all.text.includes(NAME)}`
+			);
+		await anon.goto(homeUrl(), { waitUntil: 'networkidle' });
+		check(
+			`with no one going yet, the home page's "Upcoming Popular Events" does not list it (it lists events with two or more answers)`,
+			!(await eventRow(anon, S.rkey))
+		);
+		await anon.goto(popularUrl(), { waitUntil: 'networkidle' });
+		check('...nor do upcoming events under "Popular"', !(await eventRow(anon, S.rkey, 8)));
+	},
+	{ needs: ['visitor-sees-the-event'] }
+);
+
+step(
+	'link',
+	'opened-from-the-list-its-host-line-names-the-group',
+	async (t) => {
+		const { anon } = S.pages;
+		const g = S.groups.g1;
+		await anon.goto(allUpcomingUrl(), { waitUntil: 'networkidle' });
+		await eventRow(anon, S.rkey, 8);
+		await anon.locator(`main a[href*="/e/${S.rkey}"]`).first().click();
+		await anon.waitForURL((u) => u.pathname.endsWith(`/e/${S.rkey}`), { timeout: 30_000 });
+		await settle(anon);
+		check(
+			'opening it from the list lands on its page, which shows it',
+			(await mainText(anon)).includes(RENAMED),
+			anon.url()
+		);
+		note(`the event page is at ${new URL(anon.url()).pathname}`);
+		const link = anon
+			.getByText(/^hosted by$/i)
+			.first()
+			.locator('xpath=following-sibling::a[1]');
+		const shown = (await link.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+		const href = await link.getAttribute('href').catch(() => null);
+		const cut = await link
+			.locator('span')
+			.first()
+			.evaluate((el) => el.scrollWidth > el.clientWidth)
+			.catch(() => null);
+		t.shot = anon;
+		note(`its host line reads "${shown}", linking to ${href}; cut short on screen: ${cut}`);
+		check(
+			'the host line names the group, by its handle or its name',
+			shown === g.handle || shown === NAME,
+			`"${shown}"`
+		);
+		await link.click();
+		await anon.waitForURL((u) => !u.pathname.endsWith(`/e/${S.rkey}`), { timeout: 30_000 });
+		await settle(anon);
+		const landed = await getJson(anon.url());
+		check(
+			"...and leads to the group's page, not a person's profile",
+			new URL(anon.url()).pathname === `/groups/${g.did}` &&
+				landed.status === 200 &&
+				(await mainText(anon)).includes(NAME),
+			`${anon.url()} ${landed.status}`
+		);
+	},
+	{ needs: ['a-visitor-finds-the-event-in-search-and-all-upcoming'] }
+);
+
+step(
+	'link',
+	'the-groups-calendar-feeds-carry-it',
+	async () => {
+		const g = S.groups.g1;
+		for (const [by, actor] of [
+			['DID', g.did],
+			['handle', g.handle]
+		])
+			for (const feed of ['calendar.ics', 'e/calendar']) {
+				const r = await getJson(`${ATMO}/p/${actor}/${feed}`);
+				const text = unfolded(r.text);
+				check(
+					`the group's calendar feed at its ${by} (${feed}) carries it`,
+					r.status === 200 && text.includes(RENAMED) && text.includes(S.rkey),
+					`${r.status} ${text.slice(0, 160)}`
+				);
+				if (by === 'DID')
+					note(
+						`${feed}: ${(text.match(/^(X-WR-CALNAME|ORGANIZER|URL)[:;].*$/gm) ?? []).join(' | ')}`
+					);
+			}
+	},
+	{ needs: ['a-visitor-finds-the-event-in-search-and-all-upcoming'] }
+);
+
+step(
+	'link',
+	'two-going-put-it-on-the-home-list',
+	async (t) => {
+		const { anon, alice, bob } = S.pages;
+		const mallory = S.pages.mallory ?? (await signInToAtmo(MALLORY));
+		const g = S.groups.g1;
+		for (const page of [bob, mallory]) {
+			await page.goto(`${ATMO}/p/${g.did}/e/${S.rkey}`, { waitUntil: 'networkidle' });
+			await page.getByRole('button', { name: 'Going', exact: true }).click();
+			await page
+				.getByText(/you're going/i)
+				.first()
+				.waitFor({ timeout: 20_000 });
+		}
+		check('bob and mallory answer Going on its page', true);
+		const popular = await until(
+			async () => {
+				await runCron();
+				return (await getJson(homeUrl())).text.includes(`/e/${S.rkey}`);
+			},
+			(x) => x,
+			30,
+			2000
+		);
+		await anon.goto(homeUrl(), { waitUntil: 'networkidle' });
+		const row = await eventRow(anon, S.rkey);
+		t.shot = anon;
+		check(
+			`with two going, signed out, the home page's "Upcoming Popular Events" lists it`,
+			popular.ok && row
+		);
+		if (row)
+			note(
+				`its home row reads "${row.text}", ${row.pictures} picture(s), linking to ${row.href}; names the group by handle: ${row.text.includes(g.handle)}, by name: ${row.text.includes(NAME)}`
+			);
+		await bob.goto(homeUrl(), { waitUntil: 'networkidle' });
+		check(
+			`bob's own "Your events" on the home page lists it, as one he is going to`,
+			(await yourEventsSection(bob).locator('a', { hasText: RENAMED }).count()) >= 1
+		);
+		await alice.goto(homeUrl(), { waitUntil: 'networkidle' });
+		note(
+			`alice, who posted it as the group, has it in her "Your events": ${(await yourEventsSection(alice).locator('a', { hasText: RENAMED }).count()) >= 1}`
+		);
+	},
+	{ needs: ['a-visitor-finds-the-event-in-search-and-all-upcoming'] }
+);
+
 // ---------- the group page laid out as a profile: its header, its home, its website ----------
 step(
 	'link',
@@ -4900,6 +5115,18 @@ step(
 			);
 		}
 		const { anon } = S.pages;
+		await runCron();
+		const lists = await inTheLists(anon, MO_EVENT);
+		check(
+			"signed out, none of the app's lists shows it: the home page, all upcoming events, a search by its title",
+			!lists.home && !lists.all && !lists.search,
+			JSON.stringify(lists)
+		);
+		await anon.goto(searchUrl(RUN), { waitUntil: 'networkidle' });
+		check(
+			"...while a search for this run's tag finds this run's public events",
+			(await anon.locator('main a[href*="/e/"]').count()) >= 1
+		);
 		await anon.goto(groupUrl(g), { waitUntil: 'networkidle' });
 		t.shot = anon;
 		check(
@@ -5143,6 +5370,38 @@ step(
 
 step(
 	'members-only',
+	'a-member-finds-it-only-on-the-group-page',
+	async (t) => {
+		const { bob } = S.pages;
+		const g = S.groups.gm;
+		await runCron();
+		const lists = await inTheLists(bob, MO_EVENT);
+		note(`links carrying its title in the lists bob sees: ${JSON.stringify(lists)}`);
+		check(
+			'bob, a member going to it, finds it in none of the app\'s lists: his "Your events", the home page, all upcoming events, a search by its title',
+			!lists.yourEvents && !lists.home && !lists.all && !lists.search,
+			JSON.stringify(lists)
+		);
+		for (const feed of ['calendar.ics', 'e/calendar']) {
+			const r = await getJson(`${ATMO}/p/${BOB.did}/${feed}`);
+			check(
+				`his own calendar feed (${feed}) does not carry it`,
+				r.status === 200 && !r.text.includes(MO_EVENT) && !r.text.includes(S.moRkey),
+				`${r.status} ${r.text.slice(0, 120)}`
+			);
+		}
+		await bob.goto(groupUrl(g), { waitUntil: 'networkidle' });
+		t.shot = bob;
+		check(
+			'...while the group page lists it for him',
+			(await bob.getByTestId('members-only-event').filter({ hasText: MO_EVENT }).count()) === 1
+		);
+	},
+	{ needs: ['bob-rsvps-into-his-own-repo'] }
+);
+
+step(
+	'members-only',
 	'outsider-mallory-gets-not-found',
 	async (t) => {
 		const g = S.groups.gm;
@@ -5171,6 +5430,12 @@ step(
 			"...and gets 404 at the event's address, the same as at a made-up key",
 			after.real === 404 && after.same && !after.realText.includes(MO_EVENT),
 			`${after.real} "${after.realText.slice(0, 100)}" / ${after.fake} "${after.fakeText.slice(0, 100)}"`
+		);
+		const lists = await inTheLists(mallory, MO_EVENT);
+		check(
+			'...and none of the app\'s lists shows it to her: her "Your events", the home page, all upcoming events, a search by its title',
+			!lists.yourEvents && !lists.home && !lists.all && !lists.search,
+			JSON.stringify(lists)
 		);
 	},
 	{ needs: ['bob-rsvps-into-his-own-repo'] }
