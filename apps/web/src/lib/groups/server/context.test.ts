@@ -146,6 +146,7 @@ describe('groupView for a visitor', () => {
 			linked: null,
 			relink: false,
 			hasLink: false,
+			moved: false,
 			atHost: true,
 			canAct: true
 		});
@@ -638,6 +639,7 @@ describe('a link to a group at another group host', () => {
 		expect(await groupView(GROUP, ALICE)).toMatchObject({
 			name: 'Knitters',
 			linked: { meta: { public: true }, can: { post: true } },
+			moved: false,
 			canAct: true,
 			// Joining there is not offered yet.
 			atHost: false
@@ -657,6 +659,8 @@ describe('a link to a group at another group host', () => {
 		expect(await groupView(GROUP, ALICE)).toMatchObject({
 			linked: null,
 			hasLink: true,
+			// Not moved: the group is where it was, at a host this site does not ask.
+			moved: false,
 			canAct: false
 		});
 		expect(mocks.readGroupMeta).not.toHaveBeenCalled();
@@ -682,14 +686,16 @@ describe('a link to a group no longer at the group host', () => {
 		mocks.repoHasDeclaration.mockResolvedValue(true);
 	});
 
-	it('is not read when the group moved to another host, and can only come off', async () => {
+	it('is neither read nor written through once the group moved to another host, and shows it moved', async () => {
 		mocks.resolveGroup.mockResolvedValue({ ...resolved, pds: 'https://elsewhere.example' });
 		mocks.groupSession.mockResolvedValue(linkedSession());
 		expect(await groupView(GROUP, ALICE)).toMatchObject({
 			linked: null,
 			relink: false,
 			hasLink: true,
-			atHost: false
+			moved: true,
+			atHost: false,
+			canAct: true
 		});
 		expect(mocks.readGroupMeta).not.toHaveBeenCalled();
 		await expect(requireGroupWriter(GROUP, ALICE)).rejects.toMatchObject({ status: 404 });
@@ -697,7 +703,11 @@ describe('a link to a group no longer at the group host', () => {
 
 	it('is not read, nor written through, when it was approved at another host', async () => {
 		mocks.groupSession.mockResolvedValue(linkedSession(ADMIN_SCOPE, 'https://old-host.example'));
-		expect(await groupView(GROUP, ALICE)).toMatchObject({ linked: null, hasLink: true });
+		expect(await groupView(GROUP, ALICE)).toMatchObject({
+			linked: null,
+			hasLink: true,
+			moved: true
+		});
 		expect(mocks.readGroupMeta).not.toHaveBeenCalled();
 		await expect(requireGroupWriter(GROUP, ALICE)).rejects.toMatchObject({
 			status: 404,
