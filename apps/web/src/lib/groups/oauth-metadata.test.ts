@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@svelte-atproto/oauth/server', () => ({ createAtprotoAuth: mocks.create }));
 
 /** The scope a person's client metadata declares, with these settings. */
-async function declared(settings: { groupHost?: string; privateEvents?: string }) {
+async function declared(settings: { groupHost?: string; groups?: string; privateEvents?: string }) {
 	// A fresh module each time: the auth is made once per isolate.
 	vi.resetModules();
 	mocks.create.mockClear();
@@ -20,6 +20,7 @@ async function declared(settings: { groupHost?: string; privateEvents?: string }
 		COOKIE_SECRET: 'secret',
 		CLIENT_ASSERTION_KEY: 'private-key',
 		GROUP_HOST_URL: settings.groupHost,
+		GROUPS: settings.groups,
 		PRIVATE_EVENTS: settings.privateEvents
 	});
 	const { getAuth } = await import('#lib/atproto/server/oauth.js');
@@ -30,6 +31,7 @@ async function declared(settings: { groupHost?: string; privateEvents?: string }
 afterEach(async () => {
 	const { env } = await import('cloudflare:workers');
 	Reflect.deleteProperty(env, 'GROUP_HOST_URL');
+	Reflect.deleteProperty(env, 'GROUPS');
 	Reflect.deleteProperty(env, 'PRIVATE_EVENTS');
 });
 
@@ -55,6 +57,8 @@ describe("a person's sign-in permissions, with groups", () => {
 			...groups,
 			GUEST_SCOPE
 		]);
+		// The same with groups turned on and no group host named.
+		expect(await declared({ groups: 'true' })).toEqual([...scopes, ...groups, GUEST_SCOPE]);
 		// Private events declare the guest scope already, and it is declared once.
 		expect(await declared({ groupHost: 'https://host.example', privateEvents: 'true' })).toEqual([
 			...scopes,

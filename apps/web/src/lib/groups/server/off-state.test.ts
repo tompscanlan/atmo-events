@@ -44,7 +44,9 @@ function unknownAddress(): string {
 }
 
 beforeEach(() => {
+	// Off: neither the switch nor a group host is set.
 	Reflect.deleteProperty(env, 'GROUP_HOST_URL');
+	Reflect.deleteProperty(env, 'GROUPS');
 });
 
 describe('with groups off', () => {
