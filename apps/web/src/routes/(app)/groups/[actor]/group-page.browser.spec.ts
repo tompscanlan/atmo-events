@@ -73,7 +73,6 @@ function linkedPage(
 			website: null,
 			home: 'https://knit.example/',
 			hostSite: { url: 'https://host.example/', name: 'host.example' },
-			atHost: true,
 			canAct: true,
 			linked: {
 				meta: { profile: { name: 'Knitters', description: null }, public: linked.public },
@@ -213,7 +212,6 @@ function personPage(
 			website: null,
 			home: 'https://knit.example/',
 			hostSite: { url: 'https://host.example/', name: 'host.example' },
-			atHost: true,
 			canAct: true,
 			linked: null,
 			relink: false,
@@ -326,7 +324,7 @@ describe('posting for the group, offered to its members', () => {
 		const group = {
 			...data.group,
 			hostSite: { url: 'https://other.example/', name: 'other.example' },
-			atHost: false,
+			canAct: true,
 			relink: true,
 			hasLink: true
 		};
@@ -379,6 +377,22 @@ describe("a person's own membership", () => {
 		expect(page.getByRole('region', { name: 'Membership' }).elements()).toHaveLength(0);
 		expect(page.getByRole('button', { name: /join/i }).elements()).toHaveLength(1);
 		await expect.element(page.getByRole('button', { name: 'Log in to join' })).toBeVisible();
+	});
+
+	it('offers no join at a group host this site does not act at', async () => {
+		const data = personPage(null, null);
+		render(GroupPage, {
+			data: {
+				...data,
+				signedIn: false,
+				you: null,
+				group: { ...data.group, askAccess: false, canAct: false }
+			} as never
+		});
+		await expect
+			.element(header().getByRole('link', { name: 'Group home: knit.example' }))
+			.toBeVisible();
+		expect(page.getByRole('button', { name: /join/i }).elements()).toHaveLength(0);
 	});
 
 	it('joins an open group at once', async () => {

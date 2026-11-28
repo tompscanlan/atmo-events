@@ -47,7 +47,6 @@ function linkedPage(
 			website: null,
 			home: 'https://knit.example/',
 			hostSite,
-			atHost: true,
 			canAct: true,
 			linked: {
 				meta: { profile: { name: 'Knitters', description: null }, public: true },

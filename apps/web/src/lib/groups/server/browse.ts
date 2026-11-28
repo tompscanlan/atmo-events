@@ -11,6 +11,7 @@ import { serverOrigin } from './declared';
 import {
 	listDeclaredGroups,
 	listGroupServers,
+	groupHostOrigin,
 	listUpcomingGroups,
 	readGroupLabels,
 	resolveGroup
@@ -168,9 +169,10 @@ export interface OwnGroup {
  *  named as the host shows them to a member. Null when their sign-in cannot ask for it, or the host
  *  did not answer. */
 export async function yourGroups(caller: CallerSession): Promise<OwnGroup[] | null> {
-	if (!holdsRpc(caller.scope, ACTOR_GROUPS_NSID)) return null;
+	const origin = groupHostOrigin();
+	if (!origin || !holdsRpc(caller.scope, ACTOR_GROUPS_NSID)) return null;
 	try {
-		const groups = await actorGroups(caller);
+		const groups = await actorGroups(caller, origin);
 		return groups.map(({ did, handle, displayName }) => ({
 			did,
 			name: displayName ?? handle,
