@@ -22,6 +22,10 @@ export const LEAVE_GROUP_NSID = 'org.atgrp.leaveGroup';
  *  (bluesky-social/group-host's `org.atgrp.internal.getActorGroups`). */
 export const ACTOR_GROUPS_NSID = 'org.atgrp.internal.getActorGroups';
 
+/** The group host's own method reading back the person's own request to join while it waits, which
+ *  the spec has no way to do (`org.atgrp.internal.getJoinRequest`). */
+export const JOIN_REQUEST_NSID = 'org.atgrp.internal.getJoinRequest';
+
 // ---- the person's own permissions, all of them here ----
 //
 // Each is what the code calls, no more. The spec's `org.atgrp.authParticipate` permission set is
@@ -45,12 +49,16 @@ export const MEMBERSHIP_RPC_SCOPE = `rpc?lxm=${REQUEST_JOIN_NSID}&lxm=${CANCEL_J
 /** "Your groups", by the host's own method, which the spec does not have. */
 export const YOUR_GROUPS_SCOPE = `rpc:${ACTOR_GROUPS_NSID}?aud=*`;
 
+/** Their own request to join read back, so a page stops saying it waits once it is decided. */
+export const JOIN_REQUEST_SCOPE = `rpc:${JOIN_REQUEST_NSID}?aud=*`;
+
 /** What a person is asked for at their first group action: joining, or seeing their groups. */
 export const PARTICIPATE_SCOPES: readonly string[] = [
 	PERSON_META_SCOPE,
 	PERSON_CONFIRMATION_SCOPE,
 	MEMBERSHIP_RPC_SCOPE,
-	YOUR_GROUPS_SCOPE
+	YOUR_GROUPS_SCOPE,
+	JOIN_REQUEST_SCOPE
 ];
 
 /** What joining a group asks for: the participate grants. */
@@ -129,15 +137,20 @@ export function holdsConfirmationGrant(
 }
 
 /** Whether the person's sign-in holds all a group page asks of it: the participate grants as asked,
- *  or the spec's set as a PDS hands it back expanded, with "your groups". */
+ *  or the spec's set as a PDS hands it back expanded, with "your groups" and their own request read
+ *  back. */
 export function holdsParticipate(scope: string): boolean {
 	return (
 		holdsMetaRead(scope) &&
 		holdsConfirmationGrant(scope, 'create') &&
 		holdsConfirmationGrant(scope, 'delete') &&
-		[REQUEST_JOIN_NSID, CANCEL_JOIN_REQUEST_NSID, LEAVE_GROUP_NSID, ACTOR_GROUPS_NSID].every(
-			(nsid) => holdsRpc(scope, nsid)
-		)
+		[
+			REQUEST_JOIN_NSID,
+			CANCEL_JOIN_REQUEST_NSID,
+			LEAVE_GROUP_NSID,
+			ACTOR_GROUPS_NSID,
+			JOIN_REQUEST_NSID
+		].every((nsid) => holdsRpc(scope, nsid))
 	);
 }
 

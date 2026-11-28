@@ -392,6 +392,20 @@ describe("a person's own membership", () => {
 		expect(page.getByRole('button', { name: 'Ask to join' }).elements()).toHaveLength(0);
 	});
 
+	it('says a request made here is no longer waiting, and offers Ask to join again', async () => {
+		const data = personPage({ joinPolicy: 'approval' }, false);
+		render(GroupPage, {
+			data: { ...data, group: { ...data.group, requested: false, requestGone: true } } as never
+		});
+		await expect
+			.poll(shown)
+			.toContain(
+				"Your request to join is no longer waiting: the group's admins turned it down, or it was withdrawn elsewhere."
+			);
+		await expect.element(page.getByRole('button', { name: 'Ask to join' })).toBeVisible();
+		expect(shown()).not.toContain('Request sent.');
+	});
+
 	it("offers no join, and says why, when it couldn't tell whether they are a member", async () => {
 		render(GroupPage, { data: personPage({ joinPolicy: 'open' }, null) as never });
 		await expect.poll(shown).toContain("Whether you're a member of this group couldn't be checked");
@@ -509,7 +523,8 @@ describe("a person's own membership", () => {
 				'space:org.atgrp.meta?authority=*&skey=self&action=read',
 				'space:org.atgrp.members?authority=*&skey=self&collection=org.atgrp.confirmation&action=read&action=create&action=delete',
 				'rpc?lxm=org.atgrp.requestJoin&lxm=org.atgrp.cancelJoinRequest&lxm=org.atgrp.leaveGroup&aud=*',
-				'rpc:org.atgrp.internal.getActorGroups?aud=*'
+				'rpc:org.atgrp.internal.getActorGroups?aud=*',
+				'rpc:org.atgrp.internal.getJoinRequest?aud=*'
 			]);
 	});
 
