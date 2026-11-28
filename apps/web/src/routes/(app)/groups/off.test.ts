@@ -52,6 +52,9 @@ function request(path: string) {
 
 beforeEach(() => {
 	vi.resetAllMocks();
+	// Off: neither the switch nor a group host is set.
+	Reflect.deleteProperty(env, 'GROUP_HOST_URL');
+	Reflect.deleteProperty(env, 'GROUPS');
 	mocks.groupView.mockResolvedValue({ did: GROUP, name: 'Knitters', linked: null });
 });
 
@@ -76,6 +79,9 @@ describe('with groups off', () => {
 	it("leaves groups out of every page's data", () => {
 		expect('groupsEnabled' in layout()).toBe(false);
 		Object.assign(env, { GROUP_HOST_URL: 'https://host.example' });
+		expect(layout()).toMatchObject({ groupsEnabled: true });
+		Reflect.deleteProperty(env, 'GROUP_HOST_URL');
+		Object.assign(env, { GROUPS: 'true' });
 		expect(layout()).toMatchObject({ groupsEnabled: true });
 	});
 });

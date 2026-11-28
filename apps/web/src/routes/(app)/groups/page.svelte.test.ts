@@ -165,6 +165,11 @@ describe('making a group', () => {
 		expect(asked).not.toContain("atmo doesn't know of any group you're in yet.");
 	});
 
+	it('offers no Make a group without a group host to make it at', () => {
+		const html = page({ ...signedIn, newGroupUrl: null });
+		expect(text(html)).not.toContain('Make a group');
+	});
+
 	it('words posting for a group by its address as posting, folded below the lists', () => {
 		const linked = [
 			{ did: 'did:plc:mine', name: 'Mine', handle: 'mine.example', description: null }
