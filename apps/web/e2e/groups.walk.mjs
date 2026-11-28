@@ -859,6 +859,21 @@ async function allowOnPage(page, who, buttonName, seen) {
 	});
 	await settle(page);
 }
+/** On a group page: "Ask to join" pressed (with `message` in its box, when given). One who has not
+ *  allowed joining groups is asked to continue to their server first, and the request goes on when
+ *  they are back. True once the page says it was sent. */
+async function askToJoin(page, who, message) {
+	if (message !== undefined) await page.fill('#join-message', message);
+	await page.getByRole('button', { name: /^ask to join$/i }).click();
+	const go = page.getByRole('button', { name: /^continue to your server$/i });
+	const sent = page.getByText(/request sent/i).first();
+	await go.or(sent).first().waitFor({ timeout: 20_000 });
+	if (await go.count()) await allowOnPage(page, who, /^continue to your server$/i);
+	return sent
+		.waitFor({ timeout: 30_000 })
+		.then(() => true)
+		.catch(() => false);
+}
 const MADE_UP_SITE = 'https://walkers.example.com';
 /** The confirmations `who` holds in their own repo in a group's members space, read with a password
  *  session at their PDS. */
@@ -915,8 +930,7 @@ const toolsBox = (page) => page.getByRole('region', { name: 'Group tools' });
 /** The listing switch this site once had; lists now follow the declaration the host writes. */
 const listSwitch = (page) => page.getByRole('switch', { name: /^show in public group lists$/i });
 /** The one members-space scope the group's link asks for: a read of the group's index of spaces. */
-const SPACE_INDEX_SCOPE =
-	'space:org.atgrp.members?authority=self&skey=self&collection=org.atgrp.space&action=read';
+const SPACE_INDEX_SCOPE = 'space:org.atgrp.members?authority=self&skey=self&action=read';
 /** On the console's approval page: each members-space access it lists, granted or withheld, with
  *  its data rows (a collection, and how many of create, update and delete are ticked). */
 const membersSpaceAccess = (page) =>
@@ -939,7 +953,9 @@ const membersSpaceAccess = (page) =>
 		return out;
 	});
 /** Whether, of the members space, the asked scope names only that read, and the approval page
- *  grants it as a read of that one collection: no create, update or delete ticked, no managing. */
+ *  grants it as a read: no create, update or delete ticked, no managing. The read names no
+ *  collection (the host reads a read-only scope by the space alone), so the page may list its
+ *  data rows as the index's collection or as none. */
 function onlyTheSpaceIndexRead(asked, access) {
 	const members = asked.split(/\s+/).filter((x) => x.includes('org.atgrp.members'));
 	return (
@@ -948,9 +964,8 @@ function onlyTheSpaceIndexRead(asked, access) {
 		access?.length === 1 &&
 		!access[0].withheld &&
 		!access[0].manage &&
-		access[0].rows.length === 1 &&
-		access[0].rows[0].collection === 'org.atgrp.space' &&
-		access[0].rows[0].ticked === 0
+		access[0].rows.length <= 1 &&
+		access[0].rows.every((r) => r.ticked === 0)
 	);
 }
 /** The tools box's "Group host: <host>" button, to the group host's own site. */
@@ -1451,7 +1466,7 @@ step(
 		await alice.goto(`${ATMO}/groups/${g.did}`, { waitUntil: 'networkidle' });
 		t.shot = alice;
 		check(
-			"a public group made by createGroup has the declaration the host wrote in its repo, and the page offers no listing control: lists follow the host",
+			'a public group made by createGroup has the declaration the host wrote in its repo, and the page offers no listing control: lists follow the host',
 			(await repoRecords(g.did, DECLARATION)).some((r) => r.rkey === 'self') &&
 				(await listSwitch(alice).count()) === 0 &&
 				!(await mainText(alice)).includes('Show in public group lists')
@@ -1859,8 +1874,8 @@ step(
 				.catch(() => '')
 		).trim();
 		check(
-			'...and "N events created", counting its event',
-			/\d+\s*events created/.test(text) && Number(text.match(/(\d+)\s*events created/)?.[1]) >= 1,
+			'...and "1 public event" or "N public events", counting its event',
+			Number(text.match(/(\d+)\s*public events?\b/)?.[1]) >= 1,
 			`${stats} / ${text.slice(0, 200)}`
 		);
 		const home = header.getByRole('link', { name: /^group home/i });
@@ -2884,9 +2899,7 @@ step(
 		);
 		check(
 			'...and says what his role lets him do',
-			text.includes(
-				'Your role in this group lets you see it here, but not post its events.'
-			),
+			text.includes('Your role in this group lets you see it here, but not post its events.'),
 			text.slice(0, 300)
 		);
 		const res = await bob.goto(`${groupUrl(g)}/events/new`, { waitUntil: 'networkidle' });
@@ -3946,12 +3959,18 @@ step(
 	'join',
 	'bob-allows-joining-groups',
 	async (t) => {
-		const { bob } = S.pages;
+		const { anon, bob } = S.pages;
 		const g = S.groups.gj;
+		await anon.goto(groupUrl(g), { waitUntil: 'networkidle' });
+		note(
+			`before anyone who may read the group has opened it, a visitor's header offers: ${(await groupHeader(anon).getByRole('button').allInnerTexts()).join(', ') || 'no button'}`
+		);
 		await bob.goto(groupUrl(g), { waitUntil: 'networkidle' });
 		t.shot = bob;
+		// atmo keeps a public group's join policy from the last read by someone who may read it; no
+		// one has yet, so bob is asked for the permissions first, as before.
 		check(
-			'bob opens a group whose admins decide, and is offered "Allow joining groups"',
+			'bob opens a group no one with the group permissions has opened yet, and is offered "Allow joining groups"',
 			(await bob.getByRole('button', { name: /^allow joining groups$/i }).count()) === 1
 		);
 		let consent = '';
@@ -3959,7 +3978,7 @@ step(
 		t.shot = bob;
 		note(`his PDS asked: ${consent.slice(0, 1500)}`);
 		check(
-			'his PDS asks for the permissions (it words acting in groups and the groups list generally), and the page then has the join form',
+			'his PDS asks for the permissions (it words acting in groups and the groups list generally)',
 			/perform actions on your behalf|space/i.test(consent) && consent.length > 0,
 			consent.slice(0, 600)
 		);
@@ -3969,8 +3988,34 @@ step(
 			(await bob.getByRole('button', { name: /^ask to join$/i }).count()) === 1 &&
 				(await bob.locator('#join-message').count()) === 1
 		);
+		S.joinMessage = `Hello from bob, run ${RUN}`;
+		await bob.fill('#join-message', S.joinMessage);
+		await bob.getByRole('button', { name: /^ask to join$/i }).click();
+		await bob
+			.getByText(/request sent/i)
+			.first()
+			.waitFor({ timeout: 20_000 });
 	},
 	{ needs: ['join-group'] }
+);
+
+step(
+	'join',
+	'a-visitor-is-offered-sign-in-to-join',
+	async (t) => {
+		const { anon } = S.pages;
+		const g = S.groups.gj;
+		await anon.goto(groupUrl(g), { waitUntil: 'networkidle' });
+		t.shot = anon;
+		check(
+			'once bob (who may read it) has opened it, signed out, the public group, whose admins decide, offers "Sign in to join" in its header',
+			(await groupHeader(anon)
+				.getByRole('button', { name: /^sign in to join$/i })
+				.count()) === 1,
+			(await groupHeader(anon).innerText()).replace(/\s+/g, ' ').slice(0, 300)
+		);
+	},
+	{ needs: ['bob-allows-joining-groups'] }
 );
 
 step(
@@ -3979,14 +4024,12 @@ step(
 	async (t) => {
 		const { bob } = S.pages;
 		const g = S.groups.gj;
-		S.joinMessage = `Hello from bob, run ${RUN}`;
-		await bob.fill('#join-message', S.joinMessage);
-		await bob.getByRole('button', { name: /^ask to join$/i }).click();
-		await bob.getByText(/request sent/i).waitFor({ timeout: 20_000 });
+		await bob.reload({ waitUntil: 'networkidle' });
 		t.shot = bob;
 		check(
-			'he sees the request waiting, and a way to cancel it',
-			(await bob.getByRole('button', { name: /^cancel request$/i }).count()) === 1
+			'after a reload he sees the request waiting, and a way to cancel it',
+			/request sent/i.test(await mainText(bob)) &&
+				(await bob.getByRole('button', { name: /^cancel request$/i }).count()) === 1
 		);
 		const admin = await adminFor(g, ALICE);
 		const asking = (await joinRequests(admin)).find((r) => r.member === BOB.did);
@@ -4247,6 +4290,9 @@ step(
 		const { alice } = S.pages;
 		const g = S.groups.gj;
 		await alice.goto(groupUrl(g), { waitUntil: 'networkidle' });
+		// Having linked it, she finds "Allow joining groups" under "Your own membership" in Group tools.
+		const own = toolsBox(alice).getByText(/^your own membership$/i);
+		if (await own.count()) await own.click();
 		if (await alice.getByRole('button', { name: /^allow joining groups$/i }).count()) {
 			await allowOnPage(alice, ALICE, /^allow joining groups$/i);
 			await alice.goto(groupUrl(g), { waitUntil: 'networkidle' });
@@ -4325,11 +4371,14 @@ step(
 		const g = S.groups.gj;
 		await carol.goto(groupUrl(g), { waitUntil: 'networkidle' });
 		t.shot = carol;
+		await carol.getByRole('button', { name: /^ask to join$/i }).click();
+		const go = carol.getByRole('button', { name: /^continue to your server$/i });
+		await go.waitFor({ timeout: 20_000 }).catch(() => {});
 		check(
-			'carol (a PDS without spaces) opens the group and is offered "Allow joining groups"',
-			(await carol.getByRole('button', { name: /^allow joining groups$/i }).count()) === 1
+			'carol (a PDS without spaces) opens the group, presses "Ask to join", and is asked to continue to her server',
+			(await go.count()) === 1
 		);
-		await allowOnPage(carol, CAROL, /^allow joining groups$/i);
+		await allowOnPage(carol, CAROL, /^continue to your server$/i);
 		t.shot = carol;
 		const text = await mainText(carol);
 		check(
@@ -4343,8 +4392,10 @@ step(
 			text.slice(0, 300)
 		);
 		check(
-			'...and does not ask again: no "Allow joining groups" button',
-			(await carol.getByRole('button', { name: /^allow joining groups$/i }).count()) === 0
+			'...and does not ask again: no "Allow joining groups" or "Continue to your server" button',
+			(await carol
+				.getByRole('button', { name: /^(allow joining groups|continue to your server)$/i })
+				.count()) === 0
 		);
 	},
 	{ needs: ['join-group'] }
@@ -4358,16 +4409,21 @@ step(
 		const dana = await signInToAtmo(DANA);
 		const g = S.groups.gj;
 		await dana.goto(groupUrl(g), { waitUntil: 'networkidle' });
-		await allowOnPage(dana, DANA, /^allow joining groups$/i);
-		t.shot = dana;
-		check(
-			'dana (the other PDS with spaces) is granted the permissions and offered "Ask to join"',
-			(await dana.getByRole('button', { name: /^ask to join$/i }).count()) === 1,
-			(await mainText(dana)).slice(0, 200)
-		);
 		await dana.fill('#join-message', 'Dana here');
 		await dana.getByRole('button', { name: /^ask to join$/i }).click();
-		await dana.getByText(/request sent/i).waitFor({ timeout: 20_000 });
+		await allowOnPage(dana, DANA, /^continue to your server$/i);
+		const sent = await dana
+			.getByText(/request sent/i)
+			.first()
+			.waitFor({ timeout: 30_000 })
+			.then(() => true)
+			.catch(() => false);
+		t.shot = dana;
+		check(
+			'dana (the other PDS with spaces) asks to join, allows it on her server, and her request goes on: "Request sent"',
+			sent,
+			(await mainText(dana)).slice(0, 200)
+		);
 		const admin = await adminFor(g, ALICE);
 		check(
 			'her request reaches the host',
@@ -4965,34 +5021,8 @@ step(
 			(await turnOn.count()) === 1,
 			(await mainText(alice)).slice(0, 300)
 		);
-		await turnOn.click();
-		const again = alice.getByRole('button', { name: /^approve once more$/i });
-		await again.waitFor({ timeout: 30_000 });
-		t.shot = alice;
-		check(
-			'turned on, the page asks her to approve the link once more, for the calendar it made',
-			(await again.count()) === 1 &&
-				(await alice.getByTestId('members-only-setup').innerText()).includes(
-					'Approve your link once more'
-				)
-		);
-		await alice.reload({ waitUntil: 'networkidle' });
-		check(
-			'...and still does after a reload (the calendar is there, the link may not post to it yet)',
-			(await again.count()) === 1
-		);
-	},
-	{ needs: ['people-sign-in'] }
-);
-
-step(
-	'members-only',
-	'approve-once-more-at-the-console',
-	async (t) => {
-		const { alice } = S.pages;
-		const g = S.groups.gm;
 		let detail = null;
-		await alice.getByRole('button', { name: /^approve once more$/i }).click();
+		await turnOn.click();
 		await alice.waitForURL((u) => u.origin !== ATMO, { timeout: 30_000 });
 		await through(alice, ALICE, (u) => u.origin === ATMO, {
 			onApprove: async (page) => {
@@ -5003,18 +5033,34 @@ step(
 						.textContent()
 						.catch(() => '')) ?? ''
 				).replace(/\s+/g, ' ');
-				await page
-					.screenshot({ path: shotPath('approve-once-more-at-the-console-approval') })
-					.catch(() => {});
+				await page.screenshot({ path: shotPath('turn-on-approval') }).catch(() => {});
 			}
 		});
 		await settle(alice);
 		t.shot = alice;
 		check(
-			'the console asked her to approve, and she is back on the group page',
+			'pressed, it makes the calendar and goes straight on to the console, which asks her to approve; she is back on the group page',
 			detail !== null && new URL(alice.url()).pathname === `/groups/${g.did}`,
 			alice.url()
 		);
+		const notice = await mainText(alice);
+		check(
+			'...which says they are on',
+			notice.includes('Members-only events are on.'),
+			notice.slice(0, 300)
+		);
+		S.turnOnApproval = detail;
+	},
+	{ needs: ['people-sign-in'] }
+);
+
+step(
+	'members-only',
+	'the-approval-grants-the-calendar',
+	async () => {
+		const { alice } = S.pages;
+		const g = S.groups.gm;
+		const detail = S.turnOnApproval;
 		const [granted = '', withheld = ''] = (detail ?? '').split(/It would not get/i);
 		check(
 			"this time the grant keeps the calendar space's write too: nothing is withheld",
@@ -5077,7 +5123,7 @@ step(
 				!(await alice.getByRole('list', { name: 'Edit events' }).innerText()).includes(MO_EVENT)
 		);
 	},
-	{ needs: ['approve-once-more-at-the-console'] }
+	{ needs: ['the-approval-grants-the-calendar'] }
 );
 
 step(
@@ -5159,9 +5205,7 @@ step(
 			'before he is a member, bob sees no members-only section',
 			(await moSection(bob).count()) === 0 && !(await mainText(bob)).includes(MO_EVENT)
 		);
-		await bob.fill('#join-message', `Bob for the supper, run ${RUN}`);
-		await bob.getByRole('button', { name: /^ask to join$/i }).click();
-		await bob.getByText(/request sent/i).waitFor({ timeout: 20_000 });
+		await askToJoin(bob, BOB, `Bob for the supper, run ${RUN}`);
 		// The members page is held back in this build: the admin admits him at the group host.
 		await admitAtHost(await adminFor(g, ALICE), g, BOB.did);
 		await bob.goto(groupUrl(g), { waitUntil: 'networkidle' });
@@ -5289,9 +5333,7 @@ step(
 			await allowOnPage(dana, DANA, /^allow joining groups$/i);
 			await dana.goto(groupUrl(g), { waitUntil: 'networkidle' });
 		}
-		await dana.fill('#join-message', 'Dana for the supper');
-		await dana.getByRole('button', { name: /^ask to join$/i }).click();
-		await dana.getByText(/request sent/i).waitFor({ timeout: 20_000 });
+		await askToJoin(dana, DANA, 'Dana for the supper');
 		await admitAtHost(await adminFor(g, ALICE), g, DANA.did);
 		await dana.goto(groupUrl(g), { waitUntil: 'networkidle' });
 		if (await dana.getByRole('button', { name: /^allow joining groups$/i }).count()) {
@@ -5415,11 +5457,12 @@ step(
 			first.same && !first.realText.includes(MO_EVENT),
 			`${first.real} / ${first.fake}`
 		);
-		await mallory.goto(groupUrl(g), { waitUntil: 'networkidle' });
-		if (await mallory.getByRole('button', { name: /^allow joining groups$/i }).count()) {
+		// The group page offers her Ask to join, which would send a request; the event's own page asks
+		// only for the permissions, to open members-only events.
+		await mallory.goto(moEventUrl(g, S.moRkey), { waitUntil: 'networkidle' });
+		if (await mallory.getByRole('button', { name: /^allow joining groups$/i }).count())
 			await allowOnPage(mallory, MALLORY, /^allow joining groups$/i);
-			await mallory.goto(groupUrl(g), { waitUntil: 'networkidle' });
-		}
+		await mallory.goto(groupUrl(g), { waitUntil: 'networkidle' });
 		t.shot = mallory;
 		check(
 			'an outsider who may join groups sees no members-only section on the group page',
@@ -5582,20 +5625,22 @@ async function spaceAsOtherApp(session, space) {
 	}
 }
 const otherAppPage = async () => S.pages['alice-other-app'] ?? (await pageFor('alice-other-app'));
-/** The group page's "Turn on members-only events", pressed; then what the page shows. */
+/** The group page's "Turn on members-only events", pressed by alice: when it goes on to the group
+ *  host's approval, she approves and comes back. Then what the page shows. */
 async function pressTurnOn(page, g) {
 	await page.goto(groupUrl(g), { waitUntil: 'networkidle' });
 	const turnOn = page.getByRole('button', { name: /^turn on members-only events$/i });
 	const offered = (await turnOn.count()) === 1;
+	let approved = false;
 	if (offered) {
 		await turnOn.click();
-		await page
-			.getByRole('alert')
-			.or(page.getByRole('button', { name: /^approve once more$/i }))
-			.or(page.getByTestId('members-only-setup'))
-			.first()
-			.waitFor({ timeout: 30_000 })
-			.catch(() => {});
+		const away = await page
+			.waitForURL((u) => u.origin !== ATMO, { timeout: 30_000 })
+			.then(() => true)
+			.catch(() => false);
+		if (away) {
+			await through(page, ALICE, (u) => u.origin === ATMO, { onApprove: () => (approved = true) });
+		}
 		await settle(page);
 		await sleep(1000);
 	}
@@ -5605,7 +5650,7 @@ async function pressTurnOn(page, g) {
 			.allInnerTexts()
 			.catch(() => [])
 	).join(' ');
-	return { offered, alert };
+	return { offered, alert, approved };
 }
 
 step(
@@ -5711,13 +5756,16 @@ step(
 		const alice = S.pages['alice-own'] ?? (await signInToAtmo(ALICE, 'alice-own'));
 		await alice.goto(groupUrl(g), { waitUntil: 'networkidle' });
 		t.shot = alice;
+		// For one with a link, "Allow joining groups" is folded under "Your own membership" in Group tools.
+		const own = toolsBox(alice).getByText(/^your own membership$/i);
+		if (await own.count()) await own.click();
 		const notGranted =
 			(await alice.getByRole('button', { name: /^allow joining groups$/i }).count()) > 0;
 		note(
-			`alice's own new sign-in ${notGranted ? 'is offered "Allow joining groups" on the page (it has not granted the join permissions)' : 'is not offered "Allow joining groups"'}`
+			`alice's own new sign-in ${notGranted ? 'is offered "Allow joining groups" under "Your own membership" (it has not granted the join permissions)' : 'is not offered "Allow joining groups"'}`
 		);
 		check(
-			'alice\'s own new sign-in has not granted the join permissions: the page offers "Allow joining groups"',
+			'alice\'s own new sign-in has not granted the join permissions: "Your own membership" in Group tools offers "Allow joining groups"',
 			notGranted,
 			(await mainText(alice)).slice(0, 300)
 		);
@@ -5731,20 +5779,11 @@ step(
 		t.shot = alice;
 		note(`after turning on, alerts: ${pressed.alert || 'none'}`);
 		const setup = alice.getByTestId('members-only-setup');
-		const again = alice.getByRole('button', { name: /^approve once more$/i });
-		const ready = (await again.count()) === 1 || (await setup.count()) === 0;
 		check(
-			'turned on through the link alone, without a refusal: the page asks to approve once more, or the link may post at once',
-			pressed.offered && !pressed.alert && ready,
+			'turned on without a refusal: the button went on to the group host, she approved, and back on the page no setup is left',
+			pressed.offered && pressed.approved && !pressed.alert && (await setup.count()) === 0,
 			`${pressed.alert} ${(await mainText(alice)).slice(0, 300)}`
 		);
-		if ((await again.count()) === 1) {
-			await again.click();
-			await alice.waitForURL((u) => u.origin !== ATMO, { timeout: 30_000 });
-			await through(alice, ALICE, (u) => u.origin === ATMO);
-			await settle(alice);
-			note('the page asked alice to approve her link once more, and she did');
-		} else note('her link, approved after the wiki calendar was there, could post to it at once');
 		const self = await spaceAsOtherApp(S.otherApp, calendarAt(g.did, 'self'));
 		check(
 			'no calendar keyed "self" was made at the host',
@@ -5820,9 +5859,7 @@ step(
 			await allowOnPage(bob, BOB, /^allow joining groups$/i);
 			await bob.goto(groupUrl(g), { waitUntil: 'networkidle' });
 		}
-		await bob.fill('#join-message', `Bob for the wiki walk, run ${RUN}`);
-		await bob.getByRole('button', { name: /^ask to join$/i }).click();
-		await bob.getByText(/request sent/i).waitFor({ timeout: 20_000 });
+		await askToJoin(bob, BOB, `Bob for the wiki walk, run ${RUN}`);
 		await admitAtHost(await adminFor(g, ALICE), g, BOB.did);
 		await bob.goto(groupUrl(g), { waitUntil: 'networkidle' });
 		if (await bob.getByRole('button', { name: /^allow joining groups$/i }).count()) {
