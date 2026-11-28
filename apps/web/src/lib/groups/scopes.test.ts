@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+	CONFIRMED_GROUPS_SCOPE,
 	grantsRepoWrites,
 	groupAbilities,
 	holdsConfirmationGrant,
+	holdsConfirmedGroups,
 	holdsMetaRead,
 	holdsParticipate,
 	holdsRpc,
@@ -159,7 +161,8 @@ describe("a person's group permissions, as asked", () => {
 		expect(PARTICIPATE_SCOPES).toEqual([
 			'include:org.atgrp.authParticipate',
 			'rpc:org.atgrp.internal.getActorGroups?aud=*',
-			'rpc:org.atgrp.internal.getJoinRequest?aud=*'
+			'rpc:org.atgrp.internal.getJoinRequest?aud=*',
+			'space:org.atgrp.members?authority=*&action=read_self'
 		]);
 		expect(JOIN_SCOPES).toEqual([...PARTICIPATE_SCOPES, GUEST_SCOPE]);
 		// The set itself grants nothing until a PDS hands it back expanded.
@@ -177,6 +180,13 @@ describe("a person's group permissions, as asked", () => {
 			const rest = ONE_BY_ONE.filter((scope) => scope !== left);
 			expect(holdsParticipate(['atproto', ...rest].join(' ')), left).toBe(false);
 		}
+	});
+
+	it('are held without listing the groups they confirmed in, as granted before it was asked', () => {
+		const before = ['atproto', ...ONE_BY_ONE, GUEST_SCOPE];
+		expect(holdsParticipate(before.join(' '))).toBe(true);
+		expect(holdsConfirmedGroups(before.join(' '))).toBe(false);
+		expect(holdsConfirmedGroups([...before, CONFIRMED_GROUPS_SCOPE].join(' '))).toBe(true);
 	});
 });
 
@@ -220,6 +230,18 @@ describe("a person's group permissions, as their PDS granted them", () => {
 		expect(holdsConfirmationGrant(membership, 'create')).toBe(false);
 	});
 
+	it('lists the groups they confirmed in only with a grant for every group at any key', () => {
+		// Their PDS checks a listing as a read of every space of the type, whatever its key.
+		expect(holdsConfirmedGroups('space:org.atgrp.members?authority=*&action=read')).toBe(true);
+		expect(holdsConfirmedGroups('space:*?authority=*&action=read_self')).toBe(true);
+		expect(holdsConfirmedGroups(PARTICIPATE_EXPANDED)).toBe(false);
+		expect(
+			holdsConfirmedGroups(CONFIRMED_GROUPS_SCOPE.replace('authority=*', `authority=${GROUP}`))
+		).toBe(false);
+		expect(holdsConfirmedGroups(`${CONFIRMED_GROUPS_SCOPE}&skey=self`)).toBe(false);
+		expect(holdsConfirmedGroups(CONFIRMED_GROUPS_SCOPE.replace('read_self', 'create'))).toBe(false);
+	});
+
 	it('reads an rpc grant in either form, for any audience, for that method alone', () => {
 		expect(holdsRpc(YOUR_GROUPS_SCOPE, 'org.atgrp.internal.getActorGroups')).toBe(true);
 		expect(holdsRpc('rpc?lxm=org.atgrp.leaveGroup&aud=*', 'org.atgrp.leaveGroup')).toBe(true);
@@ -230,7 +252,7 @@ describe("a person's group permissions, as their PDS granted them", () => {
 
 describe('what joining asks for', () => {
 	/** What it asks beyond the group permissions, which a sign-in granted before it was asked lacks. */
-	const LATER = [GUEST_SCOPE];
+	const LATER = [GUEST_SCOPE, CONFIRMED_GROUPS_SCOPE];
 
 	it('is held by a sign-in granted all of it, the group permissions one by one or as a PDS hands them back', () => {
 		expect(holdsJoin(['atproto', ...ONE_BY_ONE, ...LATER].join(' '))).toBe(true);

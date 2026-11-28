@@ -718,6 +718,7 @@ describe("a person's own membership", () => {
 				'include:org.atgrp.authParticipate',
 				'rpc:org.atgrp.internal.getActorGroups?aud=*',
 				'rpc:org.atgrp.internal.getJoinRequest?aud=*',
+				'space:org.atgrp.members?authority=*&action=read_self',
 				GUEST_SCOPE
 			]);
 	});
