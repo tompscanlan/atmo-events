@@ -7,13 +7,14 @@ import type { FlatEventRecord } from '#lib/contrail.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import { verifiedHandle } from '#lib/private-events/server/people.js';
 import { RSVP_COLLECTION } from '#lib/private-events/ids.js';
-import { didSpaceHosts, type SpaceHosts } from '#lib/spaces/server/space-credential.js';
+import type { SpaceHosts } from '#lib/spaces/server/space-credential.js';
 import { credentialSpaceReader, type SpaceListReader } from '#lib/spaces/server/space-read.js';
 import { errorKind } from '#lib/spaces/server/xrpc.js';
 import { CALENDAR_SPACE_TYPE, calendarSkeyOf, membersOnlyEventUri } from '../calendar';
 import { readMembersOnlyEvent } from './calendar-read';
 import { chosenCalendar } from './calendar-choice';
 import { groupHostName } from './known-group';
+import { personSpaces } from './person';
 
 /** Their own RSVPs a group's calendar is read for, at most: one page. */
 const RSVP_LIMIT = 100;
@@ -98,7 +99,7 @@ export async function myGroupEvents(
 	spaces: string[],
 	deadline: number,
 	keepGoing: (reading: Promise<unknown>) => void = () => {},
-	hosts: SpaceHosts = didSpaceHosts
+	hosts: SpaceHosts = personSpaces(caller.did)
 ): Promise<MyGroupEvent[]> {
 	const groups = new Map<string, { groupDid: string; key: string }>();
 	for (const uri of spaces) {

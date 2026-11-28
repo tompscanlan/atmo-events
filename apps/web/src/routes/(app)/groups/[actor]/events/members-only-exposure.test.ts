@@ -9,6 +9,7 @@ import { env } from 'cloudflare:workers';
 import {
 	CALENDAR,
 	calendarAt,
+	calendarHosts,
 	fakeCalendar,
 	GROUP,
 	READY_POLICY,
@@ -164,7 +165,11 @@ beforeEach(async () => {
 	calendar.state.policy = READY_POLICY;
 	calendar.state.readers.add('group');
 	calendar.state.readers.add(MEMBER);
-	mocks.requireGroupWriter.mockResolvedValue({ did: GROUP, handle: calendar.groupHandle });
+	mocks.requireGroupWriter.mockResolvedValue({
+		did: GROUP,
+		handle: calendar.groupHandle,
+		spaces: calendarHosts
+	});
 	mocks.callerSession.mockResolvedValue({
 		did: MEMBER,
 		scope: 'atproto',
@@ -315,6 +320,54 @@ describe("a member's RSVP to a members-only event", () => {
 		expect(shown).toContain('Open day');
 		expect(shown).not.toContain('Members supper');
 		expect(shown).not.toContain(SECRET);
+	});
+});
+
+// The same group at a group host other than the one the site prefers: its members-only events
+// work alike there, and not at all once its host is blocked.
+describe('a group at another group host', () => {
+	const bob = () => ({
+		did: MEMBER,
+		scope: `atproto ${GUEST_SCOPE}`,
+		handle: calendar.personHandle(MEMBER)
+	});
+
+	beforeEach(() => {
+		vi.spyOn(console, 'info').mockImplementation(() => {});
+		Object.assign(env, { GROUP_HOST_URL: 'https://preferred.example' });
+	});
+
+	it('lets a member read one, RSVP to it, and find it in Your events', async () => {
+		const page = await readMembersOnlyEventPage(bob(), GROUP, SECRET);
+		expect(page?.event.name).toBe('Members supper');
+		await putMembersOnlyRsvp(bob(), GROUP, {
+			rkey: SECRET,
+			status: 'going',
+			cid: page!.event.cid ?? null
+		});
+		const found = await myGroupEvents(bob(), [CALENDAR], Infinity);
+		expect(found.map(({ event }) => event.name)).toEqual(['Members supper']);
+	});
+
+	it('reads nothing there, and asks the host nothing, once its host is blocked', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const page = await readMembersOnlyEventPage(bob(), GROUP, SECRET);
+		Object.assign(env, { GROUP_HOSTS_BLOCKED: 'host.example' });
+		const asked = vi.spyOn(calendar, 'fetch');
+		try {
+			await expect(readMembersOnlyEventPage(bob(), GROUP, SECRET)).rejects.toThrow();
+			await expect(
+				putMembersOnlyRsvp(bob(), GROUP, {
+					rkey: SECRET,
+					status: 'going',
+					cid: page!.event.cid ?? null
+				})
+			).rejects.toMatchObject({ reason: 'no-event' });
+			expect(await myGroupEvents(bob(), [CALENDAR], Infinity)).toEqual([]);
+			expect(asked).not.toHaveBeenCalled();
+		} finally {
+			Reflect.deleteProperty(env, 'GROUP_HOSTS_BLOCKED');
+		}
 	});
 });
 

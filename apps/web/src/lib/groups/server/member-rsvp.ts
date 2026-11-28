@@ -7,7 +7,7 @@ import type { FlatEventRecord } from '#lib/contrail.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import { RSVP_COLLECTION, type RsvpStatus } from '#lib/private-events/ids.js';
 import { holdsGuestGrant } from '#lib/private-events/scopes.js';
-import { didSpaceHosts, type SpaceHosts } from '#lib/spaces/server/space-credential.js';
+import type { SpaceHosts } from '#lib/spaces/server/space-credential.js';
 import { credentialSpaceReader } from '#lib/spaces/server/space-read.js';
 import { membersOnlyEventUri } from '../calendar';
 import {
@@ -18,6 +18,8 @@ import {
 	type CalendarPrivacy
 } from './calendar-read';
 import { chosenCalendar } from './calendar-choice';
+import { NotAGroupHost } from './host-api';
+import { personSpaces } from './person';
 import { errorKind, isRecordNotFound, xrpc } from './xrpc';
 
 const REFUSALS = {
@@ -50,7 +52,7 @@ export async function readMembersOnlyEventPage(
 	caller: CallerSession,
 	groupDid: string,
 	rkey: string,
-	hosts: SpaceHosts = didSpaceHosts
+	hosts: SpaceHosts = personSpaces(caller.did)
 ): Promise<MembersOnlyEventPage | null> {
 	const reader = credentialSpaceReader(caller, hosts);
 	const space = await chosenCalendar(groupDid);
@@ -72,7 +74,7 @@ export async function putMembersOnlyRsvp(
 	caller: CallerSession,
 	groupDid: string,
 	input: { rkey: string; status: RsvpStatus; cid: string | null },
-	hosts: SpaceHosts = didSpaceHosts
+	hosts: SpaceHosts = personSpaces(caller.did)
 ): Promise<void> {
 	if (!holdsGuestGrant(caller.scope)) throw new RsvpRefused('no-grant');
 	const reader = credentialSpaceReader(caller, hosts);
@@ -82,6 +84,8 @@ export async function putMembersOnlyRsvp(
 	});
 	const event = await readMembersOnlyEvent(reader, groupDid, input.rkey, space).catch((e) => {
 		if (isUngranted(e)) throw new RsvpRefused('no-grant');
+		// At a host this site no longer asks: there is no event there for it to answer.
+		if (e instanceof NotAGroupHost) throw new RsvpRefused('no-event');
 		console.error(`[groups] a members-only event unread for an RSVP: ${errorKind(e)}`);
 		throw new RsvpRefused('unchecked');
 	});
