@@ -82,6 +82,7 @@ function linkedPage(
 				reapprove: linked.reapprove ?? false
 			},
 			relink: false,
+			moved: false,
 			hasLink: true
 		},
 		...events(upcoming),
@@ -216,6 +217,7 @@ function personPage(
 			canAct: true,
 			linked: null,
 			relink: false,
+			moved: false,
 			hasLink: false,
 			personal: personal && {
 				profile: { name: 'Knitters', description: null },
@@ -332,6 +334,29 @@ describe('posting for the group, offered to its members', () => {
 		await expect.poll(shown).toContain('Posting for this group stopped working at other.example.');
 		await expect.element(page.getByRole('button', { name: 'Approve again' })).toBeVisible();
 		expect(page.getByRole('button', { name: /join/i }).elements()).toHaveLength(0);
+	});
+
+	it('says a group moved to another host, and offers to approve again there', async () => {
+		const data = personPage({ joinPolicy: 'open' }, true);
+		const group = {
+			...data.group,
+			hostSite: { url: 'https://new-host.example/', name: 'new-host.example' },
+			hasLink: true,
+			moved: true
+		};
+		render(GroupPage, { data: { ...data, group } as never });
+		await expect
+			.poll(shown)
+			.toContain('This group has moved to new-host.example, so posting for it stopped working.');
+		const again = page.getByRole('button', { name: 'Approve again at new-host.example' });
+		const form = again.element().closest('form');
+		expect(form?.getAttribute('action')).toBe('/oauth/group/link');
+		const sent = new FormData(form as HTMLFormElement);
+		expect(sent.get('group')).toBe(GROUP);
+		expect(sent.get('then')).toBe('post');
+		expect(offer().elements()).toHaveLength(0);
+		expect(shown()).not.toContain('Why you approve this');
+		expect(page.getByRole('button', { name: 'Unlink' }).elements()).toHaveLength(1);
 	});
 });
 

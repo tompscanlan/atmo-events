@@ -56,6 +56,7 @@ function linkedPage(
 				reapprove: false
 			},
 			relink: false,
+			moved: false,
 			hasLink: true
 		},
 		ongoingEvents: [],
