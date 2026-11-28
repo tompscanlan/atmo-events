@@ -11,6 +11,7 @@ import {
 	READY_POLICY
 } from './__fixtures__/group-calendar';
 import { memoryKV, type MemoryKV } from './__fixtures__/kv';
+import { credentialSpaceReader } from '#lib/spaces/server/space-read.js';
 
 const mocks = vi.hoisted(() => ({ networkFetch: vi.fn<typeof fetch>() }));
 vi.mock('#lib/atproto/network.js', () => ({
@@ -26,6 +27,7 @@ import {
 	calendarSpaceState,
 	deleteMembersOnlyEvent,
 	GroupEventRefused,
+	membersOnlyOnApproval,
 	putMembersOnlyEvent,
 	readCalendarSpace,
 	readMembersOnlyEventAsGroup,
@@ -88,6 +90,55 @@ describe('turning members-only events on', () => {
 		// No one is put in its writer set, so no member's RSVP reaches another member.
 		expect(CALENDAR_POLICY.grants.some((grant) => 'write' in grant)).toBe(false);
 		expect(await calendarSpaceState(writer())).toBe('ready');
+	});
+
+	it("lets the roles that post the group's public events post its members-only ones, and no one else", async () => {
+		const at = { createdAt: '2026-11-01T00:00:00.000Z' };
+		const events = 'community.lexicon.calendar.event';
+		calendar.state.roles.set('admin', { ...at, permissions: ['repo:*'] });
+		calendar.state.roles.set('member', { ...at, default: true, permissions: [] });
+		calendar.state.roles.set('event-writer', { ...at, permissions: [`repo:${events}`] });
+		calendar.state.roles.set('steward', { ...at, permissions: ['repo:*'] });
+		// Not a role every member holds, whatever it may do.
+		calendar.state.roles.set('people', { ...at, default: true, permissions: [`repo:${events}`] });
+		// Not one that may only make events, nor one whose writes are only in spaces.
+		calendar.state.roles.set('drafter', { ...at, permissions: [`repo:${events}?action=create`] });
+		calendar.state.roles.set('labeller', {
+			...at,
+			permissions: ['space:*?collection=*', 'space:*?collection=com.atproto.label.record']
+		});
+		await turnOnMembersOnly(writer(), [], calendarHosts);
+		const writes = CALENDAR_POLICY.grants[0].permissions;
+		expect(made()[0][2].policy).toEqual({
+			$type: 'org.atgrp.policy',
+			publicRead: false,
+			grants: [
+				{ role: 'admin', read: true, permissions: writes },
+				{ role: 'event-writer', permissions: writes },
+				{ role: 'steward', permissions: writes },
+				{ role: 'member', read: true }
+			]
+		});
+		await expect(readCalendarSpace(writer(), calendarHosts)).resolves.toMatchObject({
+			state: 'ready',
+			posters: ['admin', 'event-writer', 'steward']
+		});
+	});
+
+	it("makes the space for admins alone when the group's roles cannot be read", async () => {
+		calendar.state.roles.set('event-writer', {
+			createdAt: '2026-11-01T00:00:00.000Z',
+			permissions: ['repo:community.lexicon.calendar.event']
+		});
+		// The index is read, then the members space fails the role list.
+		mocks.networkFetch.mockImplementation(async (input, init) => {
+			const url = new URL(input instanceof Request ? input.url : String(input));
+			if (url.searchParams.get('collection') === 'org.atgrp.role')
+				return Response.json({ error: 'InternalServerError' }, { status: 500 });
+			return calendar.fetch(input, init);
+		});
+		await turnOnMembersOnly(writer(), [], calendarHosts);
+		expect(made()[0][2].policy).toEqual(CALENDAR_POLICY);
 	});
 
 	it('takes a space already there as done, and sends nothing that would change its policy', async () => {
@@ -520,6 +571,53 @@ describe("the calendar space's state", () => {
 			Response.json({ error: 'ScopeMissing' }, { status: 403 })
 		);
 		await expect(calendarSpaceState(writer())).rejects.toMatchObject({ error: 'ScopeMissing' });
+	});
+});
+
+describe('a link approved before members-only events were turned on', () => {
+	const BOB = 'did:plc:bob';
+	const onApproval = () =>
+		membersOnlyOnApproval(
+			credentialSpaceReader({ handle: calendar.personHandle(BOB) }, calendarHosts),
+			GROUP,
+			BOB
+		);
+
+	beforeEach(async () => {
+		const at = { createdAt: '2026-11-01T00:00:00.000Z' };
+		const writes = { ...at, permissions: ['repo:community.lexicon.calendar.event'] };
+		calendar.state.roles.set('event-writer', writes);
+		await turnOnMembersOnly(writer(), [], calendarHosts);
+		// Made after they were turned on, so the calendar's policy does not name it.
+		calendar.state.roles.set('late-writer', writes);
+		calendar.state.readers.add(BOB);
+		calendar.state.indexReaders.add(BOB);
+	});
+
+	it("would post them once approved again, for a role the calendar lets post, as read with the person's own sign-in", async () => {
+		calendar.state.memberships.set(BOB, ['member', 'event-writer']);
+		const before = calendar.state.sent.length;
+		expect(await onApproval()).toBe('ready');
+		expect(calendar.state.sent.slice(before).every(([who]) => who === BOB)).toBe(true);
+	});
+
+	it('would not, for a role made after they were turned on, nor for a plain member', async () => {
+		calendar.state.memberships.set(BOB, ['member', 'late-writer']);
+		expect(await onApproval()).toBe('no-role');
+		calendar.state.memberships.set(BOB, ['member']);
+		expect(await onApproval()).toBe('no-role');
+	});
+
+	it('says neither when the calendar is not one for members-only events, or the roles are unread, and throws when it is unread', async () => {
+		calendar.state.memberships.set(BOB, ['member', 'event-writer']);
+		const ready = calendar.state.policy;
+		calendar.state.policy = { ...ready, publicRead: true };
+		expect(await onApproval()).toBeNull();
+		calendar.state.policy = ready;
+		calendar.state.memberships.delete(BOB);
+		expect(await onApproval()).toBeNull();
+		calendar.state.readers.delete(BOB);
+		await expect(onApproval()).rejects.toThrow();
 	});
 });
 

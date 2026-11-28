@@ -18,6 +18,7 @@ const EVENT = 'community.lexicon.calendar.event';
 const RSVP = 'community.lexicon.calendar.rsvp';
 const INDEX = 'org.atgrp.space';
 const ROLE = 'org.atgrp.role';
+const MEMBERSHIP = 'org.atgrp.membership';
 const POLICY = 'com.atproto.space.policy';
 const HOST = 'https://host.example';
 
@@ -87,6 +88,8 @@ export function fakeCalendar() {
 		index: [] as { space: string; createdAt: string }[],
 		/** The group's roles, in its members space: `org.atgrp.role` records, by key. */
 		roles: new Map<string, Body>(),
+		/** Each member's roles, from their `org.atgrp.membership` record there, by DID. */
+		memberships: new Map<string, string[]>(),
 		/** The scope the host granted the group's session: by default the space scopes this site
 		 *  asks a group's session for (../sign-in.ts), as an admin's approval keeps them. The host
 		 *  gives the session no delegation token for a space its scope does not read, nor that
@@ -243,6 +246,7 @@ export function fakeCalendar() {
 			const repo = q.get('repo')!;
 			const rkey = q.get('rkey')!;
 			const policy = spaceAt(q.get('space'))?.policy;
+			const roles = state.memberships.get(rkey);
 			const value =
 				repo === GROUP && q.get('collection') === EVENT
 					? spaceAt(q.get('space'))?.events.get(rkey)
@@ -251,7 +255,9 @@ export function fakeCalendar() {
 						: // The space's policy, as the host publishes it there as the group's.
 							repo === GROUP && q.get('collection') === POLICY && rkey === 'self' && policy
 							? { $type: POLICY, policy }
-							: undefined;
+							: q.get('space') === MEMBERS && q.get('collection') === MEMBERSHIP && roles
+								? { $type: MEMBERSHIP, roles }
+								: undefined;
 			if (!value) return fail(400, 'RecordNotFound');
 			const uri = `${q.get('space')}/${repo}/${q.get('collection')}/${rkey}`;
 			const answered = await kem.recordAnswer(new Headers(init?.headers), { uri, cid: 'c', value });

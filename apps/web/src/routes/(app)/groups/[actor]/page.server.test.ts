@@ -10,7 +10,8 @@ const mocks = vi.hoisted(() => ({
 	requireGroupWriter: vi.fn(),
 	listMembersOnlyEvents: vi.fn(),
 	readCalendarSpace: vi.fn(),
-	readRolesAsPerson: vi.fn()
+	readRolesAsPerson: vi.fn(),
+	membersOnlyOnApproval: vi.fn()
 }));
 vi.mock('#lib/groups/server/context.js', () => ({
 	groupView: mocks.groupView,
@@ -21,7 +22,8 @@ vi.mock('#lib/groups/server/calendar-read.js', async (importActual) => ({
 	listMembersOnlyEvents: mocks.listMembersOnlyEvents
 }));
 vi.mock('#lib/groups/server/group-events.js', () => ({
-	readCalendarSpace: mocks.readCalendarSpace
+	readCalendarSpace: mocks.readCalendarSpace,
+	membersOnlyOnApproval: mocks.membersOnlyOnApproval
 }));
 vi.mock('#lib/groups/server/person.js', () => ({
 	personReader: () => ({}),
@@ -463,5 +465,48 @@ describe("a group page's calendar setup, for a link that turned it on but can't 
 		expect(await notice('linked')).toMatch(
 			/^Approved, but your role in this group doesn't include/
 		);
+	});
+});
+
+describe("a group page's calendar setup, for a member's link approved before it was turned on", () => {
+	const linkedFor = (scope: string, member: boolean | null = true) => {
+		mocks.callerSession.mockResolvedValue({ did: ALICE, scope, handle: vi.fn() });
+		mocks.groupView.mockResolvedValue({
+			did: GROUP,
+			name: 'Knitters',
+			member,
+			linked: { can: { post: true, turnOnMembersOnly: false, membersOnly: false } }
+		});
+	};
+	const member = `atproto ${GUEST_SCOPE}`;
+
+	it('is ready, to approve once more, when their role may post to the calendar, as read with their own sign-in', async () => {
+		linkedFor(member);
+		mocks.membersOnlyOnApproval.mockResolvedValue('ready');
+		expect((await load(request('', ALICE))).calendar).toBe('ready');
+		expect(mocks.membersOnlyOnApproval).toHaveBeenCalledWith(expect.anything(), GROUP, ALICE);
+		// Their link may not read it.
+		expect(mocks.readCalendarSpace).not.toHaveBeenCalled();
+	});
+
+	it("says their role can't post, and keeps the link's own notice, for a role the calendar doesn't name", async () => {
+		linkedFor(member);
+		mocks.membersOnlyOnApproval.mockResolvedValue('no-role');
+		expect((await load(request('', ALICE))).calendar).toBe('no-role');
+		expect((await load(request('?link=linked', ALICE))).notice).toBe(
+			'Approved. You can now post its events here.'
+		);
+	});
+
+	it("is not asked of one who isn't a member or whose sign-in can't read it, and is nothing when unread", async () => {
+		vi.spyOn(console, 'info').mockImplementation(() => {});
+		linkedFor(member, null);
+		expect((await load(request('', ALICE))).calendar).toBeNull();
+		linkedFor('atproto');
+		expect((await load(request('', ALICE))).calendar).toBeNull();
+		expect(mocks.membersOnlyOnApproval).not.toHaveBeenCalled();
+		linkedFor(member);
+		mocks.membersOnlyOnApproval.mockRejectedValue(new Error('502'));
+		expect((await load(request('', ALICE))).calendar).toBeNull();
 	});
 });
