@@ -356,7 +356,10 @@ describe('putPrivateRsvp', () => {
 			rkey: RKEY,
 			record: {
 				status: `${RSVP_COLLECTION}#going`,
-				subject: { uri: EVENT_URI, cid: `cid-of-${HOST}` }
+				subject: {
+					uri: `at:space/${HOST}/community.lexicon.calendar.collection/${RKEY}/${HOST}/community.lexicon.calendar.event/${RKEY}`,
+					cid: `cid-of-${HOST}`
+				}
 			}
 		});
 	});
@@ -624,6 +627,14 @@ describe('readPrivateEventPage', () => {
 		reader.writers.mockResolvedValue([GUEST]);
 		const page = await readPrivateEventPage(caller(HOST, HOST_SCOPE), EVENT);
 		expect(page?.attendees.goingCount).toBe(0);
+	});
+
+	it('counts no answer whose subject is the event’s URI in the older at:// form, and still counts the others', async () => {
+		const older = `at://${HOST}/space/community.lexicon.calendar.collection/${RKEY}/${HOST}/${EVENT_COLLECTION}/${RKEY}`;
+		theSpaceHolds({ [GUEST]: rsvp('going', older), [OTHER]: rsvp('going') });
+		reader.writers.mockResolvedValue([GUEST, OTHER]);
+		const page = await readPrivateEventPage(caller(HOST, HOST_SCOPE), EVENT);
+		expect(page?.attendees.going.map((a) => a.did)).toEqual([OTHER]);
 	});
 
 	it('names people by their public name where they have one, and by handle where not', async () => {
@@ -945,7 +956,7 @@ describe('every write', () => {
 				if (sent.body?.repo) expect(sent.body.repo).toBe(GUEST);
 				if (isAnswer(what)) continue;
 				for (const space of [sent.body?.space, sent.query.get('space')]) {
-					if (space) expect(space).toMatch(new RegExp(`^at://${GUEST}/`));
+					if (space) expect(space).toMatch(new RegExp(`^at:space/${GUEST}/`));
 				}
 			}
 		}

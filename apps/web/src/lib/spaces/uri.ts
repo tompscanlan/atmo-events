@@ -1,8 +1,10 @@
 // Addresses in a space, as the permissioned data proposal writes them. Values only, so pages can
 // import them.
+import { isDid, isNsid, isRecordKey } from '@atcute/lexicons/syntax';
 
+/** A space's URI, `at:space/<authority>/<type>/<skey>`: the only form this app writes. */
 export function spaceUri(authority: string, type: string, key: string): string {
-	return `at://${authority}/space/${type}/${key}`;
+	return `at:space/${authority}/${type}/${key}`;
 }
 
 /** A space record's URI, in the form `getRecord` returns. */
@@ -15,10 +17,14 @@ export function spaceRecordUri(
 	return `${space}/${repo}/${collection}/${rkey}`;
 }
 
-/** The authority and key of a space URI; null for anything else. */
+/** The authority, type and key of a space URI, `at:space/<did>/<type>/<skey>`; null for anything
+ *  else, or for one whose authority is not a DID, whose type is not an NSID or whose key is not a
+ *  record key. */
 export function parseSpaceUri(
 	uri: string
 ): { authority: string; type: string; key: string } | null {
-	const match = /^at:\/\/([^/]+)\/space\/([^/]+)\/([^/]+)$/.exec(uri);
-	return match ? { authority: match[1], type: match[2], key: match[3] } : null;
+	const match = /^at:space\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(uri);
+	if (!match) return null;
+	const [, authority, type, key] = match;
+	return isDid(authority) && isNsid(type) && isRecordKey(key) ? { authority, type, key } : null;
 }
