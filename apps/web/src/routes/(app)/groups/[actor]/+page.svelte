@@ -51,7 +51,7 @@
 	 *  group, nor to one whose server just said no, who is told why instead. */
 	let joinFirst = $derived(
 		!group.personal &&
-			group.atHost &&
+			group.canAct &&
 			!group.hasLink &&
 			(!data.signedIn || (group.askAccess && data.access !== 'refused'))
 	);
@@ -551,12 +551,20 @@
 		<!-- Posting as the group, offered only to its members, since only they can hold a role that
 		     posts: a quiet line at the foot of the page. atmo can't tell which roles post, so pressing it
 		     goes to the group host, and on to a new event if what is approved there lets atmo post. -->
-		{#if !group.linked && group.atHost && data.signedIn && !group.unreachable && (group.relink || group.member === true || group.hasLink)}
+		{#if !group.linked && group.canAct && data.signedIn && !group.unreachable && (group.relink || group.member === true || group.hasLink)}
 			{@const host = group.hostSite?.name ?? 'the group host'}
 			<div
 				class="border-base-200 dark:border-base-800 text-base-600 dark:text-base-400 mb-10 flex flex-wrap items-center gap-x-2 gap-y-1 border-t pt-4 text-sm"
 			>
-				{#if group.relink}
+				{#if group.moved}
+					<!-- Approved at the group's old host, which atmo never asks for it again. -->
+					<form method="POST" action="/oauth/group/link" class="contents">
+						<input type="hidden" name="group" value={group.did} />
+						<input type="hidden" name="then" value="post" />
+						<span>This group has moved to {host}, so posting for it stopped working.</span>
+						<Button type="submit" variant="link" size="sm">Approve again at {host}</Button>
+					</form>
+				{:else if group.relink}
 					<form method="POST" action="/oauth/group/link" class="contents">
 						<input type="hidden" name="group" value={group.did} />
 						<input type="hidden" name="then" value="post" />
@@ -571,14 +579,14 @@
 						<Button type="submit" variant="link" size="sm">Post an event</Button>
 					</form>
 				{/if}
-				{#if group.relink || group.member === true}
+				{#if group.moved || group.relink || group.member === true}
 					{@render approvalHint('w-full')}
 				{/if}
 				<!-- A link the host refuses, or one that broke, can still come off. -->
 				{#if group.hasLink}
 					<Button variant="link" size="sm" disabled={busy} onclick={askUnlink}>Unlink</Button>
 				{/if}
-				{#if group.member === true && !group.relink}
+				{#if group.member === true && !group.relink && !group.moved}
 					<details class="w-full">
 						<summary class="hover:text-base-800 dark:hover:text-base-200 cursor-pointer"
 							>Why you approve this at {host}</summary
@@ -591,8 +599,8 @@
 				{/if}
 			</div>
 		{:else if !group.linked && group.hasLink}
-			<!-- Not reachable, or not at this site's group host any more, so it can't be linked again,
-			     only unlinked. -->
+			<!-- Not reachable, or at a host this site does not ask, so it can't be approved again, only
+			     unlinked. -->
 			<div class="border-base-200 dark:border-base-800 mb-10 border-t pt-4">
 				<Button variant="link" size="sm" disabled={busy} onclick={askUnlink}>Unlink</Button>
 			</div>

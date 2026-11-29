@@ -8,13 +8,11 @@ import * as v from '@atcute/lexicons/validations';
 import type { FlatEventRecord } from '#lib/contrail.js';
 import { RSVP_COLLECTION, RSVP_STATUSES, type RsvpStatus } from '#lib/private-events/ids.js';
 import {
-	didSpaceHosts,
 	exchangeSpaceCredential,
 	fetchWithCredential,
 	GET_RECORD,
 	isSpaceAccessDenied,
 	type SpaceCredential,
-	type SpaceHolder,
 	type SpaceHosts
 } from '#lib/spaces/server/space-credential.js';
 import type { SpaceReader, SpaceRecord } from '#lib/spaces/server/space-read.js';
@@ -33,7 +31,10 @@ import {
 	SPACE_POLICY_COLLECTION,
 	SPACE_POLICY_RKEY
 } from '../ids';
+import type { CallerSession } from '#lib/private-events/server/caller.js';
 import { chosenCalendar } from './calendar-choice';
+import type { GroupWriter } from './context';
+import { personSpaces } from './person';
 
 /** Whether the calendar space is still for its members alone, as its authority publishes its
  *  policy in it (the group's `com.atproto.space.policy/self`), read with the same credential as
@@ -159,9 +160,9 @@ export interface MembersOnlyList {
  *  group's as its host keeps them. A page that acts on an event (its own page, an RSVP) reads it
  *  again with `getRecord`, whose MAC is checked. */
 export async function listMembersOnlyEvents(
-	holder: SpaceHolder,
+	holder: GroupWriter | CallerSession,
 	groupDid: string,
-	hosts: SpaceHosts = didSpaceHosts
+	hosts: SpaceHosts = 'spaces' in holder ? holder.spaces : personSpaces(holder.did)
 ): Promise<MembersOnlyList | null> {
 	const space = await chosenCalendar(groupDid);
 	const events: FlatEventRecord[] = [];

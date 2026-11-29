@@ -1,6 +1,8 @@
-// A person's own acts at the group host: join, cancel a request, leave, the list of their groups,
-// and their own request read back. Each goes to the host as the person, by service auth their PDS signs for the host's DID
-// and the exact method. The host decides every one: there is no check here it does not also make.
+// A person's own acts at a group's host: join, cancel a request, leave, the list of their groups,
+// and their own request read back. Each goes to the group's own host, the PDS its DID document
+// names, as the person, by service auth their PDS signs for that host's checked DID and the exact
+// method. A host this site does not ask, or whose DID is not its own, is refused before any pass is
+// asked for. The host decides every act: there is no check here it does not also make.
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import { fetchOtherServer } from '#lib/spaces/server/other-servers.js';
 import {
@@ -11,8 +13,9 @@ import {
 	REQUEST_JOIN_NSID
 } from '../scopes';
 import { withdrawConfirmation } from './confirmation';
-import { groupHostInfo } from './host-api';
-import { answerError, readXrpc, XrpcError } from './xrpc';
+import type { ResolvedGroup } from './group';
+import { allowedHostOrigin, groupHostInfo, NotAGroupHost, type GroupHostInfo } from './host-api';
+import { ANSWER_LIMIT_BYTES, answerError, readXrpc, XrpcError } from './xrpc';
 
 const GET_SERVICE_AUTH = 'com.atproto.server.getServiceAuth';
 
@@ -52,14 +55,80 @@ const REFUSALS: Record<string, GroupActionRefusal> = {
 
 type HostRequest = { body: Record<string, unknown> } | { query: Record<string, string> };
 
-/** Calls `nsid` at the group host as the person. A refusal the person can act on throws
- *  `GroupActionRefused`; any other failure an `XrpcError`. */
+/** The group's host does not have `nsid`, one of the reference host's own methods outside the spec:
+ *  a host that cannot tell, not one that failed. */
+export class HostLacksMethod extends Error {
+	constructor(
+		readonly origin: string,
+		readonly nsid: string
+	) {
+		super(`${origin} does not have ${nsid}`);
+		this.name = 'HostLacksMethod';
+	}
+}
+
+/** The reference host's own methods, which the spec does not ask every host to have. */
+const OWN_METHOD_PREFIX = 'org.atgrp.internal.';
+/** How long a host is taken to lack one of them, before it is asked again. */
+const LACKING_TTL_MS = 60 * 60 * 1000;
+/** Hosts and methods kept at most; the one noted longest ago goes first. */
+const LACKING_KEPT = 256;
+const lacking = new Map<string, number>();
+
+const lackingKey = (origin: string, nsid: string) => `${origin} ${nsid}`;
+
+/** Whether the host at `origin` was found, within the hour, to lack `nsid`. */
+export function hostLacks(origin: string, nsid: string): boolean {
+	const until = lacking.get(lackingKey(origin, nsid));
+	if (until === undefined) return false;
+	if (until > Date.now()) return true;
+	lacking.delete(lackingKey(origin, nsid));
+	return false;
+}
+
+function noteLacking(origin: string, nsid: string): void {
+	const key = lackingKey(origin, nsid);
+	lacking.delete(key);
+	lacking.set(key, Date.now() + LACKING_TTL_MS);
+	while (lacking.size > LACKING_KEPT) lacking.delete(lacking.keys().next().value!);
+}
+
+/** For tests. */
+export function forgetLackingMethods(): void {
+	lacking.clear();
+}
+
+/** How a server says it has no such method: XRPC's 501 `MethodNotImplemented` (the reference PDS's
+ *  answer), or a 404 that names nothing else, bare as a router without the route sends it, or as
+ *  `XRPCNotSupported`, the name the protocol's client gives a bare 404. */
+function isNotImplemented(answer: { status: number; error: string | null }): boolean {
+	if (answer.status === 501 || answer.error === 'MethodNotImplemented') return true;
+	return answer.status === 404 && (answer.error === null || answer.error === 'XRPCNotSupported');
+}
+
+/** A group as its DID document names its host. */
+export type GroupAt = Pick<ResolvedGroup, 'did' | 'pds'>;
+
+/** The group's own host, checked: `NotAGroupHost`, with no request made, for one this site does not
+ *  ask, and for one whose DID is not its own. */
+async function hostOf(group: GroupAt): Promise<GroupHostInfo> {
+	const origin = allowedHostOrigin(group.pds);
+	if (!origin) throw new NotAGroupHost(`${group.did}'s host is not one this site asks`);
+	return groupHostInfo(origin);
+}
+
+/** Calls `nsid` at the group host `host` as the person: the pass is for its checked DID, and the
+ *  call goes to its origin alone. A refusal the person can act on throws `GroupActionRefused`; one
+ *  of the reference host's own methods that the host lacks, `HostLacksMethod`, remembered for an
+ *  hour, in which it is not asked again; any other failure an `XrpcError`. */
 async function asPerson(
 	caller: CallerSession,
+	host: GroupHostInfo,
 	nsid: string,
 	request: HostRequest
 ): Promise<Record<string, unknown>> {
-	const host = await groupHostInfo();
+	const optional = nsid.startsWith(OWN_METHOD_PREFIX);
+	if (optional && hostLacks(host.origin, nsid)) throw new HostLacksMethod(host.origin, nsid);
 	const auth = await caller
 		.handle(`/xrpc/${GET_SERVICE_AUTH}?${new URLSearchParams({ aud: host.did, lxm: nsid })}`, {
 			method: 'GET'
@@ -89,8 +158,13 @@ async function asPerson(
 					headers: { authorization, 'content-type': 'application/json' },
 					body: JSON.stringify(request.body)
 				});
-	const answer = await readXrpc(res);
+	const answer = await readXrpc(res, { limit: ANSWER_LIMIT_BYTES });
 	if (answer.ok) return answer.data;
+	if (optional && isNotImplemented(answer)) {
+		console.info(`[groups] ${host.origin} does not have ${nsid}: ${answer.status}`);
+		noteLacking(host.origin, nsid);
+		throw new HostLacksMethod(host.origin, nsid);
+	}
 	const reason = answer.error ? REFUSALS[answer.error] : undefined;
 	if (reason) throw new GroupActionRefused(reason);
 	throw answerError(nsid, answer);
@@ -103,11 +177,11 @@ export type JoinOutcome = 'joined' | 'pending';
  *  The confirmation is the caller's to write (../members.remote.ts). */
 export async function requestJoin(
 	caller: CallerSession,
-	groupDid: string,
+	group: GroupAt,
 	message: string | null
 ): Promise<JoinOutcome> {
-	const answer = await asPerson(caller, REQUEST_JOIN_NSID, {
-		body: { group: groupDid, ...(message ? { message } : {}) }
+	const answer = await asPerson(caller, await hostOf(group), REQUEST_JOIN_NSID, {
+		body: { group: group.did, ...(message ? { message } : {}) }
 	});
 	if (answer.status === 'admitted') return 'joined';
 	if (answer.status === 'pending') return 'pending';
@@ -119,10 +193,11 @@ export async function requestJoin(
  *  elsewhere: the caller looks into which. */
 export async function cancelJoinRequest(
 	caller: CallerSession,
-	groupDid: string
+	group: GroupAt
 ): Promise<'cancelled' | 'not-waiting'> {
+	const host = await hostOf(group);
 	try {
-		await asPerson(caller, CANCEL_JOIN_REQUEST_NSID, { body: { group: groupDid } });
+		await asPerson(caller, host, CANCEL_JOIN_REQUEST_NSID, { body: { group: group.did } });
 		return 'cancelled';
 	} catch (e) {
 		if (e instanceof XrpcError && e.error === 'JoinRequestNotFound') return 'not-waiting';
@@ -132,9 +207,11 @@ export async function cancelJoinRequest(
 
 /** Whether the person's own request to join still waits, by the host's own
  *  `org.atgrp.internal.getJoinRequest`. The host answers with none once its admins decided it,
- *  either way, or it was withdrawn, and never says which. */
-export async function ownJoinRequest(caller: CallerSession, groupDid: string): Promise<boolean> {
-	const answer = await asPerson(caller, JOIN_REQUEST_NSID, { query: { group: groupDid } });
+ *  either way, or it was withdrawn, and never says which. `HostLacksMethod` at a host without it. */
+export async function ownJoinRequest(caller: CallerSession, group: GroupAt): Promise<boolean> {
+	const answer = await asPerson(caller, await hostOf(group), JOIN_REQUEST_NSID, {
+		query: { group: group.did }
+	});
 	return answer.request !== undefined && answer.request !== null;
 }
 
@@ -142,13 +219,14 @@ export async function ownJoinRequest(caller: CallerSession, groupDid: string): P
  *  once the host has taken the leave, so a leave it refuses, such as the last admin's, or one that
  *  fails, leaves them a member who is still confirmed. Not a member already (the host's own
  *  `NotAMember`) is what they asked for, and their confirmation goes as well. */
-export async function leaveGroup(caller: CallerSession, groupDid: string): Promise<void> {
+export async function leaveGroup(caller: CallerSession, group: GroupAt): Promise<void> {
+	const host = await hostOf(group);
 	try {
-		await asPerson(caller, LEAVE_GROUP_NSID, { body: { group: groupDid } });
+		await asPerson(caller, host, LEAVE_GROUP_NSID, { body: { group: group.did } });
 	} catch (e) {
 		if (!(e instanceof XrpcError && e.error === 'NotAMember')) throw e;
 	}
-	await withdrawConfirmation(caller, groupDid);
+	await withdrawConfirmation(caller, group.did);
 }
 
 export interface ActorGroup {
@@ -161,13 +239,15 @@ export interface ActorGroup {
 const ACTOR_GROUPS_LIMIT = 100;
 const MAX_ACTOR_GROUP_PAGES = 5;
 
-/** The groups the person is in at the group host. The spec has no way to list them, so this is the
- *  host's own `org.atgrp.internal.getActorGroups`, and the one place that calls it. */
-export async function actorGroups(caller: CallerSession): Promise<ActorGroup[]> {
+/** The groups the person is in at the group host at `origin`. The spec has no way to list them, so
+ *  this is the host's own `org.atgrp.internal.getActorGroups`, and the one place that calls it.
+ *  `HostLacksMethod` at a host without it. */
+export async function actorGroups(caller: CallerSession, origin: string): Promise<ActorGroup[]> {
+	const host = await groupHostInfo(origin);
 	const groups: ActorGroup[] = [];
 	let cursor: string | undefined;
 	for (let page = 0; page < MAX_ACTOR_GROUP_PAGES; page++) {
-		const answer = await asPerson(caller, ACTOR_GROUPS_NSID, {
+		const answer = await asPerson(caller, host, ACTOR_GROUPS_NSID, {
 			query: { actor: caller.did, limit: String(ACTOR_GROUPS_LIMIT), ...(cursor ? { cursor } : {}) }
 		});
 		const listed = Array.isArray(answer.groups) ? answer.groups : [];

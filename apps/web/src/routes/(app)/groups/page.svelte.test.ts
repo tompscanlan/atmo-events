@@ -82,6 +82,32 @@ describe('the groups list', () => {
 		expect(text(page({}))).not.toContain('Groups you post for');
 	});
 
+	it('shows "Your groups" by name, with a handle only where one is known', () => {
+		const yours = links({
+			signedIn: true,
+			yourGroups: [
+				{ did: 'did:plc:a', name: 'Choir', handle: 'choir.example' },
+				{ did: 'did:plc:b', name: 'did:plc:b', handle: null }
+			]
+		});
+		expect(yours.find((link) => link.url.pathname === '/groups/did:plc:a')?.text).toMatch(
+			/^Choir\s+@choir\.example$/
+		);
+		expect(yours.find((link) => link.url.pathname === '/groups/did:plc:b')?.text).toBe('did:plc:b');
+		expect(text(page({ signedIn: true, yourGroups: [] }))).toContain(
+			"atmo doesn't know of any group you're in yet."
+		);
+	});
+
+	it('says how many of "Your groups" aren\'t shown, in place of knowing of none', () => {
+		const html = text(page({ signedIn: true, yourGroups: [], yourGroupsNotShown: 3 }));
+		expect(html).toContain("3 more groups aren't shown.");
+		expect(html).not.toContain("atmo doesn't know of any group you're in yet.");
+		expect(text(page({ signedIn: true, yourGroups: [], yourGroupsNotShown: 1 }))).toContain(
+			"1 more group isn't shown."
+		);
+	});
+
 	it('links to what Atmosphere groups are, in a new tab, beside what a group is', () => {
 		const what = [...page({}).matchAll(/<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)]
 			.filter(([, href]) => href === ATMOSPHERE_GROUPS_URL)
@@ -163,6 +189,11 @@ describe('making a group', () => {
 		expect(asked.indexOf('Your groups')).toBeLessThan(asked.indexOf('Allow joining groups'));
 		expect(asked.indexOf('Allow joining groups')).toBeLessThan(asked.indexOf('Make a group'));
 		expect(asked).not.toContain("atmo doesn't know of any group you're in yet.");
+	});
+
+	it('offers no Make a group without a group host to make it at', () => {
+		const html = page({ ...signedIn, newGroupUrl: null });
+		expect(text(html)).not.toContain('Make a group');
 	});
 
 	it('words posting for a group by its address as posting, folded below the lists', () => {

@@ -9,7 +9,8 @@ import type { CallerSession } from '#lib/private-events/server/caller.js';
 import type { SpaceReader } from '#lib/spaces/server/space-read.js';
 import {
 	isSpaceAccessDenied,
-	type SpaceAccessDenied
+	type SpaceAccessDenied,
+	type SpaceHosts
 } from '#lib/spaces/server/space-credential.js';
 import {
 	ACTOR_GROUPS_NSID,
@@ -23,19 +24,22 @@ import {
 	type GroupAbilities
 } from '../scopes';
 import {
-	atGroupHost,
 	isDeclared,
+	linkSpaces,
+	linkStillAtHost,
 	readCachedProfiles,
 	readLinkedMeta,
 	repoHasDeclaration,
 	resolveGroup,
 	storeCachedProfile,
 	syncDeclarationIndex,
-	type LinkedMeta
+	type LinkedMeta,
+	type ResolvedGroup
 } from './group';
 import { requireGroupsEnabled } from './enabled';
+import { allowedHostOrigin, groupHostCheck } from './host-api';
 import { confirmAdmitted, forgetJoinRequest, hasConfirmation, joinRequested } from './confirmation';
-import { actorGroups, ownJoinRequest } from './host';
+import { actorGroups, HostLacksMethod, ownJoinRequest } from './host';
 import {
 	isMemberAsPerson,
 	isPermissionRefusal,
@@ -73,14 +77,19 @@ export interface GroupView {
 	home: string | null;
 	/** Its group host's own site: the origin of the PDS its DID document names. */
 	hostSite: GroupHostSite | null;
-	/** Whether this site may link it: the group is at its group host. */
-	atHost: boolean;
+	/** Whether this site acts at its group host at all, any host it asks (`allowedHostOrigin`) that
+	 *  passed the check of a group host (`groupHostCheck`): joining it, reading it with the caller's
+	 *  own access, and posting for it through a link. */
+	canAct: boolean;
 	/** Present when the caller linked the group and the session still works. */
 	linked: LinkedGroup | null;
 	/** The caller linked it, but the group's PDS no longer takes the session. */
 	relink: boolean;
 	/** The caller has a link stored here, working or not, so they can unlink it. */
 	hasLink: boolean;
+	/** The caller's link was approved at a host that is no longer the group's: the group moved. The
+	 *  link is never used; approving again at the group's host now replaces it. */
+	moved: boolean;
 	/** The caller's link could not reach the group's host just now, so the page shows what a
 	 *  visitor sees. */
 	unreachable: boolean;
@@ -105,7 +114,7 @@ export interface GroupView {
 	/** A request made here that the host no longer has waiting, its note forgotten on this view:
 	 *  turned down, or withdrawn elsewhere, which the host does not tell apart. */
 	requestGone: boolean;
-	/** Signed in, at a group at this site's host, without the group permissions their own sign-in
+	/** Signed in, at a group whose host this site acts at, without the group permissions their own sign-in
 	 *  needs to join it or see it as a member, or with them refused by their server or the host. */
 	askAccess: boolean;
 }
@@ -123,6 +132,9 @@ export interface LinkedGroup {
 export interface GroupWriter {
 	did: string;
 	handle: XrpcHandle;
+	/** Where the group's spaces are read through the link: the host it was approved at, never one
+	 *  its DID document names since (`linkSpaces`). */
+	spaces: SpaceHosts;
 }
 
 /** The longest a page waits on the reads through a link, every call in them together: each call
@@ -160,7 +172,7 @@ async function readLinked(
 	const handle = groupHandle(session, personDid);
 	try {
 		const [meta, listed, token, current, refused] = await Promise.all([
-			readLinkedMeta(handle, groupDid),
+			readLinkedMeta(handle, groupDid, linkSpaces(session)),
 			repoHasDeclaration(handle, groupDid),
 			// As granted at the approval; a refresh would not change it.
 			session.getTokenInfo(false),
@@ -190,37 +202,51 @@ async function readLinked(
 	}
 }
 
-/** Whether the person's groups at the host include this one, by the host's own list; null when
- *  their sign-in can't ask for it, or the host did not answer. */
-async function hostListsGroup(caller: CallerSession, groupDid: string): Promise<boolean | null> {
+/** Whether the person's groups at the group's own host include it, by that host's own list; null
+ *  when their sign-in can't ask for it, or the host did not answer; `no-list` when the host has no
+ *  such list, which is not the spec's. */
+async function hostListsGroup(
+	caller: CallerSession,
+	groupDid: string,
+	hostOrigin: string
+): Promise<boolean | null | 'no-list'> {
 	if (!holdsRpc(caller.scope, ACTOR_GROUPS_NSID)) return null;
 	try {
-		return (await actorGroups(caller)).some((group) => group.did === groupDid);
+		return (await actorGroups(caller, hostOrigin)).some((group) => group.did === groupDid);
 	} catch (e) {
+		if (e instanceof HostLacksMethod) return 'no-list';
 		console.warn(`[groups] ${caller.did}'s groups could not be listed: ${errorKind(e)}`);
 		return null;
 	}
 }
 
 /** Listed, or a list their sign-in may ask for that did not come: only the host's answer that
- *  leaves the group out says no. */
-const knowsGroup = async (caller: CallerSession, groupDid: string) =>
-	holdsRpc(caller.scope, ACTOR_GROUPS_NSID) && (await hostListsGroup(caller, groupDid)) !== false;
+ *  leaves the group out says no. A host with no list cannot say they are in it, so it is no. */
+async function knowsGroup(
+	caller: CallerSession,
+	groupDid: string,
+	hostOrigin: string
+): Promise<boolean> {
+	if (!holdsRpc(caller.scope, ACTOR_GROUPS_NSID)) return false;
+	const listed = await hostListsGroup(caller, groupDid, hostOrigin);
+	return listed === true || listed === null;
+}
 
 /** Whether the person is a member. An ambiguous refusal of the members space is settled by the
  *  host's own list of their groups, so a brief failure never shows a member a Join button: null,
- *  could not tell, unless the list says they are not in it. */
+ *  could not tell, unless the list says they are not in it, as at a host with no such list. */
 async function membershipOf(
 	caller: CallerSession,
 	reader: SpaceReader,
-	groupDid: string
+	groupDid: string,
+	hostOrigin: string
 ): Promise<boolean | null | 'no-permission'> {
 	try {
 		return await isMemberAsPerson(reader, groupDid, caller.did);
 	} catch (e) {
 		if (isPermissionRefusal(e)) return 'no-permission';
 		if (isSpaceAccessDenied(e) && isAmbiguousDenial(e)) {
-			return (await hostListsGroup(caller, groupDid)) === false ? false : null;
+			return (await hostListsGroup(caller, groupDid, hostOrigin)) === false ? false : null;
 		}
 		console.warn(`[groups] ${groupDid}: ${caller.did}'s membership could not be read:`, e);
 		return null;
@@ -272,31 +298,37 @@ async function ownConfirmation(
  *  stays, for the sign-ins that may not ask. */
 async function requestState(
 	caller: CallerSession,
-	groupDid: string
+	group: ResolvedGroup
 ): Promise<'none' | 'waiting' | 'gone'> {
-	if (!(await joinRequested(caller.did, groupDid))) return 'none';
+	if (!(await joinRequested(caller.did, group.did))) return 'none';
 	if (!holdsRpc(caller.scope, JOIN_REQUEST_NSID)) return 'waiting';
-	const waiting = await ownJoinRequest(caller, groupDid).catch((e) => {
+	const waiting = await ownJoinRequest(caller, group).catch((e) => {
+		// The host cannot say, which is no failure: the note says alone, as for an older sign-in.
+		if (e instanceof HostLacksMethod) return null;
 		console.warn(
-			`[groups] ${caller.did}'s request to ${groupDid} was not read back: ${errorKind(e)}`
+			`[groups] ${caller.did}'s request to ${group.did} was not read back: ${errorKind(e)}`
 		);
 		return null;
 	});
 	if (waiting !== false) return 'waiting';
-	await forgetJoinRequest(caller.did, groupDid);
+	await forgetJoinRequest(caller.did, group.did);
 	return 'gone';
 }
 
-/** The group read with the caller's own access, whether they are a member, and, for a member,
- *  whether they confirmed it. */
-async function personalRead(caller: CallerSession, groupDid: string): Promise<PersonalRead> {
-	const reader = personReader(caller);
+/** The group read with the caller's own access, at its host's checked origin, whether they are a
+ *  member, and, for a member, whether they confirmed it. */
+async function personalRead(
+	caller: CallerSession,
+	groupDid: string,
+	hostOrigin: string
+): Promise<PersonalRead> {
+	const reader = personReader(caller, { did: groupDid, origin: hostOrigin });
 	let meta: PersonalMeta;
 	try {
 		meta = await readMetaAsPerson(reader, groupDid);
 	} catch (e) {
 		if (isSpaceAccessDenied(e)) {
-			const unsure = isAmbiguousDenial(e) && (await knowsGroup(caller, groupDid));
+			const unsure = isAmbiguousDenial(e) && (await knowsGroup(caller, groupDid, hostOrigin));
 			return {
 				meta: null,
 				member: null,
@@ -316,7 +348,7 @@ async function personalRead(caller: CallerSession, groupDid: string): Promise<Pe
 			unsure: true
 		};
 	}
-	const membership = await membershipOf(caller, reader, groupDid);
+	const membership = await membershipOf(caller, reader, groupDid, hostOrigin);
 	const member = membership === 'no-permission' ? null : membership;
 	const own =
 		member && holdsConfirmationGrant(caller.scope, 'create', groupDid)
@@ -341,7 +373,11 @@ export async function groupView(
 	requireGroupsEnabled();
 	const group = await resolveGroup(actor);
 	if (!group) error(404, GROUP_NOT_FOUND);
-	const atHost = atGroupHost(group);
+	/** Its group host, when it is one this site asks at all and not a server found to be no group
+	 *  host. Acts there are offered only once it passed the check; one down or slow is still read,
+	 *  as a stopped host is. */
+	const allowed = allowedHostOrigin(group.pds);
+	const checking = allowed === null ? null : groupHostCheck(allowed);
 
 	let linked: GroupView['linked'] = null;
 	let relink = false;
@@ -358,9 +394,15 @@ export async function groupView(
 		}
 		hasLink = relink || session !== null;
 	}
-	// A link is read only while the group is at this site's group host, and through it: one to a
-	// group that moved, or made at a host this site no longer uses, can only come off.
-	if (session && callerDid && atHost && (await linkAtGroupHost(session))) {
+	const hostCheck = (await checking) ?? 'not-a-host';
+	const hostOrigin = hostCheck === 'not-a-host' ? null : allowed;
+	// A link is read only while the host it was approved at is still the group's host, and through
+	// that host. One to a group that moved is shown as moved, to approve again at its new host; one
+	// at a host this site no longer asks can only come off.
+	const stillAtHost =
+		session && hostOrigin !== null ? await linkStillAtHost(session, group) : false;
+	const moved = stillAtHost === false && session !== null && hostOrigin !== null;
+	if (session && callerDid && stillAtHost !== false) {
 		const read = await linkedRead(session, group.did, callerDid);
 		if (read === 'refused') relink = true;
 		else if (read === 'unreachable') unreachable = true;
@@ -374,8 +416,8 @@ export async function groupView(
 		}
 	}
 
-	// Only for a group at this site's host: elsewhere a DID's PDS answers whatever it likes, and
-	// such a group shows only through its declaration.
+	// Only for a group at a host this site asks, and read at that host's origin: a group anywhere
+	// else shows only through its declaration.
 	const caller = person && person.did === callerDid ? person : null;
 	let personal: PersonalRead = {
 		meta: null,
@@ -385,8 +427,8 @@ export async function groupView(
 		refused: false,
 		unsure: false
 	};
-	if (atHost && caller && holdsMetaRead(caller.scope)) {
-		personal = await personalRead(caller, group.did);
+	if (hostOrigin !== null && caller && holdsMetaRead(caller.scope)) {
+		personal = await personalRead(caller, group.did, hostOrigin);
 		if (personal.meta && !linked) {
 			await storeCachedProfile(group, personal.meta).catch((e) => {
 				console.warn(`[groups] ${group.did}: the cached profile could not be stored:`, e);
@@ -415,7 +457,7 @@ export async function groupView(
 
 	const request =
 		personal.member === false && caller !== null
-			? await requestState(caller, group.did)
+			? await requestState(caller, group)
 			: ('none' as const);
 	const read = linked?.meta.profile ?? personal.meta?.profile;
 	const cached = read || bare ? null : (await readCachedProfiles([group.did])).get(group.did);
@@ -428,10 +470,11 @@ export async function groupView(
 		website: profile?.website ?? null,
 		home: groupHome(group.handle),
 		hostSite: groupHostSite(group.pds),
-		atHost: groupSignInAvailable() && atHost,
+		canAct: groupSignInAvailable() && hostCheck === 'host',
 		linked,
 		relink,
 		hasLink,
+		moved,
 		unreachable,
 		personal: personal.meta,
 		unchecked: personal.unsure,
@@ -440,7 +483,10 @@ export async function groupView(
 		admitted: personal.admitted,
 		requested: request === 'waiting',
 		requestGone: request === 'gone',
-		askAccess: atHost && caller !== null && (!holdsParticipate(caller.scope) || personal.refused)
+		askAccess:
+			hostOrigin !== null &&
+			caller !== null &&
+			(!holdsParticipate(caller.scope) || personal.refused)
 	};
 }
 
@@ -481,20 +527,8 @@ export function groupHostSite(pds: string | null | undefined): GroupHostSite | n
 	}
 }
 
-/** Whether the session's PDS, as it was when the link was approved, is this site's group host now:
- *  read from the stored session, with no call to the host. */
-async function linkAtGroupHost(session: OAuthSession): Promise<boolean> {
-	try {
-		return atGroupHost({ pds: (await session.getTokenInfo(false)).aud });
-	} catch {
-		// What the session says of itself is read again by the linked read, which tells a broken
-		// link from an outage.
-		return true;
-	}
-}
-
-/** For a write as the group: the caller's own linked session, or the same 404. Only a link to a
- *  group at this site's group host, as the session says, which costs no call to the host. */
+/** For a write as the group: the caller's own linked session, or the same 404. Only while the host
+ *  the link was approved at is still the group's host; the writes go to that host. */
 export async function requireGroupWriter(
 	groupDid: string,
 	callerDid: string | null
@@ -509,8 +543,15 @@ async function linkedWriter(
 	requireGroupsEnabled();
 	if (!callerDid) error(404, GROUP_NOT_FOUND);
 	const session = await groupSession(groupDid, callerDid).catch(() => null);
-	if (!session || !(await linkAtGroupHost(session))) error(404, GROUP_NOT_FOUND);
-	return { writer: { did: groupDid, handle: groupHandle(session, callerDid) }, session };
+	if (!session) error(404, GROUP_NOT_FOUND);
+	const group = await resolveGroup(groupDid);
+	if (!group || (await linkStillAtHost(session, group)) === false) error(404, GROUP_NOT_FOUND);
+	const writer = {
+		did: groupDid,
+		handle: groupHandle(session, callerDid),
+		spaces: linkSpaces(session)
+	};
+	return { writer, session };
 }
 
 /** As `requireGroupWriter`, with what the scope the host granted the link lets it do, as the page

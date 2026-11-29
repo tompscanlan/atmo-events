@@ -31,13 +31,14 @@ import {
 	putMembersOnlyEvent,
 	readCalendarSpace,
 	readMembersOnlyEventAsGroup,
+	calendarPrivacyAsGroup,
 	refuseMembersOnlyKey,
 	turnOnMembersOnly
 } from './group-events';
 
 let calendar: ReturnType<typeof fakeCalendar>;
 let kv: MemoryKV;
-const writer = () => ({ did: GROUP, handle: calendar.groupHandle });
+const writer = () => ({ did: GROUP, handle: calendar.groupHandle, spaces: calendarHosts });
 const nsids = () => calendar.state.sent.map(([, nsid]) => nsid);
 const made = () => calendar.state.sent.filter(([, nsid]) => nsid.endsWith('createSpace'));
 const policyChanges = () => calendar.state.sent.filter(([, nsid]) => nsid.endsWith('updateSpace'));
@@ -173,7 +174,9 @@ describe('turning members-only events on', () => {
 			}
 			return res;
 		};
-		await refusedAsPublic(turnOnMembersOnly({ did: GROUP, handle }, [], calendarHosts));
+		await refusedAsPublic(
+			turnOnMembersOnly({ did: GROUP, handle, spaces: calendarHosts }, [], calendarHosts)
+		);
 	});
 
 	it('refuses, choosing nothing, when its `self` calendar is one its members may not read', async () => {
@@ -190,7 +193,7 @@ describe('turning members-only events on', () => {
 				return new Response('', { status: 502 });
 			return calendar.groupHandle(pathname, init);
 		};
-		const on = turnOnMembersOnly({ did: GROUP, handle }, [], calendarHosts);
+		const on = turnOnMembersOnly({ did: GROUP, handle, spaces: calendarHosts }, [], calendarHosts);
 		await expect(on).rejects.toMatchObject({ reason: 'calendar-space-unchecked' });
 		expect(made()).toHaveLength(1);
 		expect(await chosen()).toBeNull();
@@ -699,6 +702,20 @@ describe('a members-only event', () => {
 		expect(nsids()).toEqual(['com.atproto.space.getDelegationToken']);
 		calendar.state.readers.clear();
 		expect(await readMembersOnlyEventAsGroup(writer(), 'r1', calendarHosts)).toBeNull();
+	});
+
+	it("is read through the writer's own link, at the host it was approved at, when no hosts are given", async () => {
+		calendar.state.events.set('r1', event('Supper'));
+		calendar.state.readers.add('group');
+		const approvedAt = vi.fn(calendarHosts.repoHost);
+		const pinned = { ...writer(), spaces: { ...calendarHosts, repoHost: approvedAt } };
+		expect((await readMembersOnlyEventAsGroup(pinned, 'r1'))?.value).toMatchObject({
+			name: 'Supper'
+		});
+		expect(await calendarPrivacyAsGroup(pinned)).toBeDefined();
+		await expect(refuseMembersOnlyKey(pinned, 'r1')).rejects.toThrow();
+		expect(approvedAt.mock.calls.length).toBeGreaterThanOrEqual(3);
+		expect(approvedAt.mock.calls.every(([did]) => did === GROUP)).toBe(true);
 	});
 });
 

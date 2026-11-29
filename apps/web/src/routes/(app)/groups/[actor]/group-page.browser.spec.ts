@@ -73,7 +73,7 @@ function linkedPage(
 			website: null,
 			home: 'https://knit.example/',
 			hostSite: { url: 'https://host.example/', name: 'host.example' },
-			atHost: true,
+			canAct: true,
 			linked: {
 				meta: { profile: { name: 'Knitters', description: null }, public: linked.public },
 				listed: linked.listed,
@@ -81,6 +81,7 @@ function linkedPage(
 				reapprove: linked.reapprove ?? false
 			},
 			relink: false,
+			moved: false,
 			hasLink: true
 		},
 		...events(upcoming),
@@ -211,9 +212,10 @@ function personPage(
 			website: null,
 			home: 'https://knit.example/',
 			hostSite: { url: 'https://host.example/', name: 'host.example' },
-			atHost: true,
+			canAct: true,
 			linked: null,
 			relink: false,
+			moved: false,
 			hasLink: false,
 			personal: personal && {
 				profile: { name: 'Knitters', description: null },
@@ -316,6 +318,44 @@ describe('posting for the group, offered to its members', () => {
 		expect(offer().elements()).toHaveLength(0);
 		expect(page.getByRole('button', { name: 'Unlink' }).elements()).toHaveLength(1);
 	});
+
+	it('asks to approve again at a group host other than the one the site names', async () => {
+		const data = personPage(null, null);
+		const group = {
+			...data.group,
+			hostSite: { url: 'https://other.example/', name: 'other.example' },
+			canAct: true,
+			relink: true,
+			hasLink: true
+		};
+		render(GroupPage, { data: { ...data, group } as never });
+		await expect.poll(shown).toContain('Posting for this group stopped working at other.example.');
+		await expect.element(page.getByRole('button', { name: 'Approve again' })).toBeVisible();
+		expect(page.getByRole('button', { name: /join/i }).elements()).toHaveLength(0);
+	});
+
+	it('says a group moved to another host, and offers to approve again there', async () => {
+		const data = personPage({ joinPolicy: 'open' }, true);
+		const group = {
+			...data.group,
+			hostSite: { url: 'https://new-host.example/', name: 'new-host.example' },
+			hasLink: true,
+			moved: true
+		};
+		render(GroupPage, { data: { ...data, group } as never });
+		await expect
+			.poll(shown)
+			.toContain('This group has moved to new-host.example, so posting for it stopped working.');
+		const again = page.getByRole('button', { name: 'Approve again at new-host.example' });
+		const form = again.element().closest('form');
+		expect(form?.getAttribute('action')).toBe('/oauth/group/link');
+		const sent = new FormData(form as HTMLFormElement);
+		expect(sent.get('group')).toBe(GROUP);
+		expect(sent.get('then')).toBe('post');
+		expect(offer().elements()).toHaveLength(0);
+		expect(shown()).not.toContain('Why you approve this');
+		expect(page.getByRole('button', { name: 'Unlink' }).elements()).toHaveLength(1);
+	});
 });
 
 describe("a person's own membership", () => {
@@ -337,6 +377,22 @@ describe("a person's own membership", () => {
 		expect(page.getByRole('region', { name: 'Membership' }).elements()).toHaveLength(0);
 		expect(page.getByRole('button', { name: /join/i }).elements()).toHaveLength(1);
 		await expect.element(page.getByRole('button', { name: 'Log in to join' })).toBeVisible();
+	});
+
+	it('offers no join at a group host this site does not act at', async () => {
+		const data = personPage(null, null);
+		render(GroupPage, {
+			data: {
+				...data,
+				signedIn: false,
+				you: null,
+				group: { ...data.group, askAccess: false, canAct: false }
+			} as never
+		});
+		await expect
+			.element(header().getByRole('link', { name: 'Group home: knit.example' }))
+			.toBeVisible();
+		expect(page.getByRole('button', { name: /join/i }).elements()).toHaveLength(0);
 	});
 
 	it('joins an open group at once', async () => {
@@ -528,6 +584,7 @@ describe("a person's own membership", () => {
 				'rpc?lxm=org.atgrp.requestJoin&lxm=org.atgrp.cancelJoinRequest&lxm=org.atgrp.leaveGroup&aud=*',
 				'rpc:org.atgrp.internal.getActorGroups?aud=*',
 				'rpc:org.atgrp.internal.getJoinRequest?aud=*',
+				'space:org.atgrp.members?authority=*&action=read_self',
 				GUEST_SCOPE
 			]);
 	});

@@ -119,6 +119,12 @@ describe('the groups list', () => {
 	it('shows only its own notices, so a made-up ?link= is no notice at all', async () => {
 		expect((await load(request('?link=failed'))).notice).toEqual(expect.any(String));
 		expect((await load(request('?link=other-group'))).notice).toMatch(/not the one/);
+		expect((await load(request('?link=blocked'))).notice).toBe(
+			'Groups at that group host can’t be used on this site.'
+		);
+		expect((await load(request('?link=not-here'))).notice).toBe(
+			'That isn’t a group at a group host atmo can use.'
+		);
 		for (const link of ['toString', 'constructor', '__proto__', 'nope']) {
 			expect((await load(request(`?link=${link}`))).notice).toBeNull();
 		}
@@ -138,14 +144,27 @@ describe('making a group from the list', () => {
 		expect(await load(signedIn())).toMatchObject({ newGroupUrl: 'https://host.example/new' });
 	});
 
+	it('offers none to make with groups on and no group host preferred, and still lists groups', async () => {
+		mocks.available.mockReturnValue(true);
+		Reflect.deleteProperty(env, 'GROUP_HOST_URL');
+		Object.assign(env, { GROUPS: 'true' });
+		try {
+			expect(await load(signedIn())).toMatchObject({ newGroupUrl: null, canLink: true });
+		} finally {
+			Reflect.deleteProperty(env, 'GROUPS');
+		}
+	});
+
 	it("leads with the person's own groups, on the whole list's first page only", async () => {
 		const person = { did: ALICE, scope: 'atproto', handle: vi.fn() };
 		mocks.callerSession.mockResolvedValue(person);
-		mocks.yourGroups.mockResolvedValue([
-			{ did: 'did:plc:group', name: 'Knitters', handle: 'knit.example' }
-		]);
+		mocks.yourGroups.mockResolvedValue({
+			groups: [{ did: 'did:plc:group', name: 'Knitters', handle: 'knit.example' }],
+			notShown: 2
+		});
 		expect(await load(request('', ALICE))).toMatchObject({
 			yourGroups: [{ did: 'did:plc:group', name: 'Knitters' }],
+			yourGroupsNotShown: 2,
 			access: 'ask'
 		});
 		expect(mocks.yourGroups).toHaveBeenCalledWith(person);
@@ -181,7 +200,10 @@ describe('making a group from the list', () => {
 
 	it('shows a linked group once, in "Your groups", when that lists it', async () => {
 		mocks.callerSession.mockResolvedValue({ did: ALICE, scope: 'atproto', handle: vi.fn() });
-		mocks.yourGroups.mockResolvedValue([{ did: 'did:plc:a', name: 'A', handle: 'a.example' }]);
+		mocks.yourGroups.mockResolvedValue({
+			groups: [{ did: 'did:plc:a', name: 'A', handle: 'a.example' }],
+			notShown: 0
+		});
 		mocks.browseLinked.mockResolvedValue([
 			{ did: 'did:plc:a', name: 'A', handle: 'a.example', description: null },
 			{ did: 'did:plc:b', name: 'B', handle: 'b.example', description: null }

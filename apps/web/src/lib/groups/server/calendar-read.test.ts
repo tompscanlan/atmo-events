@@ -11,7 +11,15 @@ import {
 	READY_POLICY
 } from './__fixtures__/group-calendar';
 
-const mocks = vi.hoisted(() => ({ networkFetch: vi.fn<typeof fetch>() }));
+const mocks = vi.hoisted(() => ({ networkFetch: vi.fn<typeof fetch>(), pds: vi.fn() }));
+// Where a DID document says each account's PDS is, for reads that look it up.
+vi.mock('#lib/spaces/server/space-credential.js', async (importActual) => ({
+	...(await importActual<typeof import('#lib/spaces/server/space-credential.js')>()),
+	didSpaceHosts: {
+		repoHost: mocks.pds,
+		kemKey: (await import('./__fixtures__/group-calendar')).calendarHosts.kemKey
+	}
+}));
 vi.mock('#lib/atproto/network.js', () => ({
 	atprotoNetwork: () => ({
 		fetch: (input: RequestInfo | URL, init?: RequestInit) => mocks.networkFetch(input, init),
@@ -21,6 +29,7 @@ vi.mock('#lib/atproto/network.js', () => ({
 }));
 
 import { credentialSpaceReader } from '#lib/spaces/server/space-read.js';
+import { NotAGroupHost } from './host-api';
 import {
 	isUngranted,
 	listMembersOnlyEvents,
@@ -32,7 +41,7 @@ import {
 
 const BOB = 'did:plc:bob';
 let calendar: ReturnType<typeof fakeCalendar>;
-const bob = () => ({ handle: calendar.personHandle(BOB) });
+const bob = () => ({ did: BOB, scope: 'atproto', handle: calendar.personHandle(BOB) });
 
 beforeEach(() => {
 	vi.resetAllMocks();
@@ -43,6 +52,28 @@ beforeEach(() => {
 });
 
 describe("a group's members-only events", () => {
+	it("are read where the holder's own reads go, when no hosts are given", async () => {
+		calendar.state.readers.add(BOB);
+		calendar.state.readers.add('group');
+		calendar.state.events.set('r1', event('Supper'));
+		// A link's reads, at the host it was approved at.
+		const approvedAt = vi.fn(calendarHosts.repoHost);
+		const writer = {
+			did: GROUP,
+			handle: calendar.groupHandle,
+			spaces: { ...calendarHosts, repoHost: approvedAt }
+		};
+		expect((await listMembersOnlyEvents(writer, GROUP))?.events).toHaveLength(1);
+		expect(approvedAt).toHaveBeenCalledWith(GROUP);
+
+		// A person's, only at a group host this site asks: the group's DID document here names
+		// one at an IP address, so nothing is asked of it.
+		mocks.pds.mockResolvedValue('https://10.0.0.9');
+		mocks.networkFetch.mockClear();
+		await expect(listMembersOnlyEvents(bob(), GROUP)).rejects.toBeInstanceOf(NotAGroupHost);
+		expect(mocks.networkFetch).not.toHaveBeenCalled();
+	});
+
 	it('are listed for someone the host lets read the space, with no picture of any kind', async () => {
 		calendar.state.readers.add(BOB);
 		calendar.state.events.set('r1', {
