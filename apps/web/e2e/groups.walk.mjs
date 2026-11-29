@@ -8764,7 +8764,25 @@ if (SEPARATE === 'groups-on')
 			]) {
 				if (!g) continue;
 				const s = await status(alice, groupUrl(g));
-				const shown = await heading(alice);
+				const ask = await alice
+					.getByRole('button', { name: /^ask to join$|^join this group$|^join$/i })
+					.count();
+				// A visitor who cannot read the group is shown the name this app last read as someone
+				// who could; with none yet, its handle. The gh group is alice's own, which no one has
+				// opened at this app with access when the walk runs as legs (the join section that did
+				// is in another leg), so she reads it herself first: "Join this group" takes her to
+				// her server once, and back on its page it is read as hers.
+				let shown = await heading(alice);
+				let readFirst = false;
+				if (shown === g.handle && ask === 1 && FROM.go === g) {
+					const join = alice.getByRole('button', { name: /^join this group$/i });
+					if ((await join.count()) === 1) {
+						await allowOnPage(alice, ALICE, /^join this group$/i);
+						await alice.goto(groupUrl(g), { waitUntil: 'networkidle' });
+						shown = await heading(alice);
+						readFirst = true;
+					}
+				}
 				await alice
 					.screenshot({ path: shotPath(`groups-on-${k}`), fullPage: true })
 					.catch(() => {});
@@ -8772,9 +8790,8 @@ if (SEPARATE === 'groups-on')
 					status: s,
 					named: shown === g.name,
 					...(shown === g.name ? {} : { heading: shown, expected: g.name }),
-					ask: await alice
-						.getByRole('button', { name: /^ask to join$|^join this group$|^join$/i })
-						.count()
+					...(readFirst ? { readFirst } : {}),
+					ask
 				};
 			}
 			note(JSON.stringify(pages));
