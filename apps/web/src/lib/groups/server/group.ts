@@ -1,15 +1,20 @@
 // What this site knows of a group. There is no table of groups: a group is an account at the group
-// host, findable by its declaration in the index, and described by its meta space, which only
-// someone who linked it reads here. A copy of its profile is cached for visitors, in a table of
-// its own.
+// host, findable by its declaration in the index, and described by its meta space, read here
+// through a link, with a person's own access, or, for a public group, as anyone. A copy of its
+// profile is cached for visitors, in a table of its own.
 import { env, waitUntil } from 'cloudflare:workers';
 import type { ActorIdentifier } from '@atcute/lexicons';
 import type { ResourceUri } from '@atcute/lexicons/syntax';
 import type { OAuthSession } from '@atcute/oauth-node-client';
 import { createActorResolver } from '@svelte-atproto/oauth/network';
 import { fetchOtherServer, timeLimitedNetwork } from '#lib/spaces/server/other-servers.js';
-import { didSpaceHosts, type SpaceHosts } from '#lib/spaces/server/space-credential.js';
+import {
+	didSpaceHosts,
+	isSpaceAccessDenied,
+	type SpaceHosts
+} from '#lib/spaces/server/space-credential.js';
 import { credentialSpaceReader } from '#lib/spaces/server/space-read.js';
+import { isPictureCid } from '#lib/private-events/pictures.js';
 import { ensureInit, getServerClient } from '#lib/contrail/index.js';
 import {
 	declarationUri,
@@ -354,11 +359,37 @@ export async function readGroupLabels(dids: string[]): Promise<Map<string, Group
 	return groupLabels(await groupsDatabase(), dids);
 }
 
+export interface GroupPicture {
+	cid: string;
+	/** As the about record gives it, one of GROUP_PICTURE_TYPES. */
+	type: string;
+}
+
 export interface GroupProfile {
 	name: string;
 	description: string | null;
 	/** Its website, only an http(s) URL; left out when it has none, or one that is not. */
 	website?: string;
+	/** Its picture; left out when it has none, or one this site would not serve. */
+	avatar?: GroupPicture;
+}
+
+/** The types the about record takes for its picture, each one a browser shows as an image and
+ *  never runs. */
+const GROUP_PICTURE_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/webp'];
+/** The about record's bound on its picture. */
+export const GROUP_PICTURE_BYTES = 2_000_000;
+
+/** The about record's `avatar`, a blob: its CID and type. */
+function groupPicture(value: unknown): GroupPicture | null {
+	const blob = value as { $type?: unknown; ref?: { $link?: unknown }; mimeType?: unknown } | null;
+	if (!blob || typeof blob !== 'object' || blob.$type !== 'blob') return null;
+	const cid = blob.ref?.$link;
+	const type = blob.mimeType;
+	if (!isPictureCid(cid) || typeof type !== 'string' || !GROUP_PICTURE_TYPES.includes(type)) {
+		return null;
+	}
+	return { cid, type };
 }
 
 /** The about record requires `displayName`; a record without one reads as no profile. */
@@ -369,7 +400,13 @@ export function parseGroupProfile(value: unknown): GroupProfile | null {
 	if (!name) return null;
 	const description = typeof raw.description === 'string' ? raw.description.trim() : '';
 	const website = groupWebsite(raw.website);
-	return { name, description: description || null, ...(website ? { website } : {}) };
+	const avatar = groupPicture(raw.avatar);
+	return {
+		name,
+		description: description || null,
+		...(website ? { website } : {}),
+		...(avatar ? { avatar } : {})
+	};
 }
 
 export interface GroupMeta {
@@ -408,6 +445,69 @@ export async function readLinkedMeta(
 		...groupMetaOf(about?.value ?? null, policy?.value ?? null),
 		joinPolicy: joinPolicy === undefined ? 'approval' : groupJoinPolicy(joinPolicy)
 	};
+}
+
+/** A read as anyone goes only to the group's own repo, at `origin`, the host its DID document
+ *  names, as already checked. Only the key that checks the host's answers comes from the document. */
+function publicSpaces(groupDid: string, origin: string): SpaceHosts {
+	return {
+		repoHost: async (did) => {
+			if (did !== groupDid) throw new Error(`a read as anyone reads only ${groupDid}`);
+			return origin;
+		},
+		kemKey: (did, fresh) => didSpaceHosts.kemKey(did, fresh)
+	};
+}
+
+/** Read as anyone, with no person and no link: the meta space's about record and its policy, with
+ *  a space credential the group's host, as the space's authority, gives anyone for a space anyone
+ *  may read (`authorizeSpaceSync` with no delegation token). Each record comes back with its MAC,
+ *  checked as every read is. `closed` when the host says no one may read it so, as for a private
+ *  group, or that the space is deleted. Anything else throws, and says neither: a refusal of this
+ *  site, or a group whose host switched it off. */
+export async function readPublicMeta(
+	groupDid: string,
+	origin: string
+): Promise<GroupMeta | 'closed'> {
+	const reader = credentialSpaceReader(null, publicSpaces(groupDid, origin));
+	const space = metaSpaceUri(groupDid);
+	const read = (collection: string, rkey: string) =>
+		reader.get({ space, repo: groupDid, collection, rkey });
+	try {
+		const [about, policy] = await Promise.all([
+			read(GROUP_ABOUT_COLLECTION, GROUP_ABOUT_RKEY),
+			read(SPACE_POLICY_COLLECTION, SPACE_POLICY_RKEY)
+		]);
+		return groupMetaOf(about?.value ?? null, policy?.value ?? null);
+	} catch (e) {
+		if (closedToAnyone(e)) return 'closed';
+		throw e;
+	}
+}
+
+/** The host's refusal of a read as anyone that says the space is not open to all, or is deleted. */
+const closedToAnyone = (e: unknown) =>
+	isSpaceAccessDenied(e) && /(SpaceNotFound|SpaceDeleted)$/.test(e.reason);
+
+/** The blob `cid` in the group's meta space, read as anyone as `readPublicMeta` reads, at most
+ *  GROUP_PICTURE_BYTES of it: null when the host says it is not there, or it is larger. `closed` as
+ *  for `readPublicMeta`, and anything else throws. Whether `cid` is the group's picture is the
+ *  caller's to check, and so is its type. */
+export async function readPublicPicture(
+	groupDid: string,
+	origin: string,
+	cid: string
+): Promise<Uint8Array<ArrayBuffer> | null | 'closed'> {
+	const reader = credentialSpaceReader(null, publicSpaces(groupDid, origin));
+	try {
+		return await reader.blob(
+			{ space: metaSpaceUri(groupDid), repo: groupDid, cid },
+			GROUP_PICTURE_BYTES
+		);
+	} catch (e) {
+		if (closedToAnyone(e)) return 'closed';
+		throw e;
+	}
 }
 
 /** From the meta space's about record and its published policy, either missing. */
@@ -466,11 +566,14 @@ export async function syncDeclarationIndex(groupDid: string, inRepo: boolean): P
 }
 
 // The cached group profile: what a visitor who cannot read the meta space is shown of a declared
-// group, and what search finds it by. Written only from a read as the group, and only while it is
-// public. Kept in the database, so a list reads every group's in one query.
+// group, and what search finds it by. Written only from a read of the meta space at the group's
+// host, and only while it is public. Kept in the database, so a list reads every group's in one
+// query.
 
 export interface CachedGroupProfile extends GroupProfile {
 	handle: string | null;
+	/** When it was last read at the group's host, in ms; left out for one kept before that was. */
+	checkedAt?: number;
 }
 
 /** None, rather than a failed page, when the database does not answer. */

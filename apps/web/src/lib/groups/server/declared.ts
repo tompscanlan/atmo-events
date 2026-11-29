@@ -40,8 +40,15 @@ const PROFILES_TABLE = `CREATE TABLE IF NOT EXISTS ${PROFILES} (
 		name TEXT NOT NULL,
 		description TEXT,
 		handle TEXT,
-		website TEXT
+		website TEXT,
+		checked_at INTEGER,
+		avatar_cid TEXT,
+		avatar_type TEXT
 	)`;
+
+/** How long a cached profile counts as current: a group page that has no other read of the group
+ *  reads it again, as anyone, once its copy is older (`checked_at`, in ms). */
+export const PROFILE_FRESH_MS = 10 * 60 * 1000;
 
 /** Each group's next event as the scheduled job last found it (storeNextEvents), so a list reads
  *  it by key instead of looking through the group's events on every view. A group with no event
@@ -52,7 +59,12 @@ const NEXT_EVENTS_TABLE = `CREATE TABLE IF NOT EXISTS ${NEXT_EVENTS} (
 	)`;
 
 /** Columns added to the table after it was first made, for a database that made it before. */
-const ADDED_COLUMNS = [{ name: 'website', type: 'TEXT' }];
+const ADDED_COLUMNS = [
+	{ name: 'website', type: 'TEXT' },
+	{ name: 'checked_at', type: 'INTEGER' },
+	{ name: 'avatar_cid', type: 'TEXT' },
+	{ name: 'avatar_type', type: 'TEXT' }
+];
 
 const schemaReady = new WeakMap<object, Promise<void>>();
 
@@ -262,6 +274,8 @@ export interface UpcomingGroup {
 	handle: string | null;
 	/** As this site cached it; null when it has none. */
 	name: string | null;
+	/** Its picture's CID, as cached with its name; left out when it has none. */
+	avatar?: string;
 	next: { uri: string; title: string; startsAt: string };
 }
 
@@ -353,7 +367,7 @@ export async function upcomingGroups(
 					COALESCE(json_extract(b.value, '$[0]'), ?), COALESCE(json_extract(b.value, '$[1]'), ?)
 				)
 			)
-			SELECT left_to_show.*, p.name FROM left_to_show LEFT JOIN ${PROFILES} p ON p.did = left_to_show.did
+			SELECT left_to_show.*, p.name, p.avatar_cid FROM left_to_show LEFT JOIN ${PROFILES} p ON p.did = left_to_show.did
 			WHERE rn <= ${UPCOMING_PER_SERVER + 1}
 			ORDER BY left_to_show.starts_at, left_to_show.did
 			LIMIT ${UPCOMING_PAGE + 3}`
@@ -364,6 +378,7 @@ export async function upcomingGroups(
 			server: string;
 			handle: string | null;
 			name: string | null;
+			avatar_cid: string | null;
 			uri: string;
 			title: unknown;
 			starts_at: string;
@@ -412,6 +427,7 @@ export async function upcomingGroups(
 			server: row.server,
 			handle: row.handle,
 			name: row.name,
+			...(row.avatar_cid ? { avatar: row.avatar_cid } : {}),
 			next: {
 				uri: row.uri,
 				title: typeof row.title === 'string' ? row.title : '',
@@ -461,6 +477,8 @@ export interface GroupLabel {
 	handle: string | null;
 	name: string | null;
 	description: string | null;
+	/** Its picture's CID, as cached with its name; left out when it has none. */
+	avatar?: string;
 }
 
 /** What a list shows of these groups, from the index's identities and the cached profiles, in one
@@ -472,7 +490,7 @@ export async function groupLabels(db: Database, dids: string[]): Promise<Map<str
 	const { results } = await db
 		.prepare(
 			`SELECT j.value AS did, ${handleOf('i')} AS handle, p.handle AS cached_handle,
-				p.name, p.description
+				p.name, p.description, p.avatar_cid
 			FROM json_each(?) j
 			LEFT JOIN identities i ON i.did = j.value
 			LEFT JOIN ${PROFILES} p ON p.did = j.value`
@@ -484,12 +502,14 @@ export async function groupLabels(db: Database, dids: string[]): Promise<Map<str
 			cached_handle: string | null;
 			name: string | null;
 			description: string | null;
+			avatar_cid: string | null;
 		}>();
 	for (const row of results ?? []) {
 		labels.set(row.did, {
 			handle: row.handle ?? row.cached_handle,
 			name: row.name,
-			description: row.description
+			description: row.description,
+			...(row.avatar_cid ? { avatar: row.avatar_cid } : {})
 		});
 	}
 	return labels;
@@ -501,33 +521,56 @@ export interface StoredProfile {
 	handle: string | null;
 	/** Left out when the group has none. */
 	website?: string;
+	/** Its picture, as its about record names it; left out when it has none. */
+	avatar?: { cid: string; type: string };
+}
+
+export interface CachedProfile extends StoredProfile {
+	/** When it was last read at the group's host, in ms; left out for one kept before that was. */
+	checkedAt?: number;
 }
 
 export async function cachedProfiles(
 	db: Database,
 	dids: string[]
-): Promise<Map<string, StoredProfile>> {
-	const profiles = new Map<string, StoredProfile>();
+): Promise<Map<string, CachedProfile>> {
+	const profiles = new Map<string, CachedProfile>();
 	if (dids.length === 0) return profiles;
 	const { results } = await db
 		.prepare(
-			`SELECT did, name, description, handle, website FROM ${PROFILES}
-			WHERE did IN (SELECT value FROM json_each(?))`
+			`SELECT did, name, description, handle, website, checked_at, avatar_cid, avatar_type
+			FROM ${PROFILES} WHERE did IN (SELECT value FROM json_each(?))`
 		)
 		.bind(JSON.stringify(dids))
-		.all<Omit<StoredProfile, 'website'> & { did: string; website: string | null }>();
-	for (const { did, website, ...profile } of results ?? []) {
-		profiles.set(did, { ...profile, ...(website ? { website } : {}) });
+		.all<
+			Omit<StoredProfile, 'website' | 'avatar'> & {
+				did: string;
+				website: string | null;
+				checked_at: number | null;
+				avatar_cid: string | null;
+				avatar_type: string | null;
+			}
+		>();
+	for (const { did, website, checked_at, avatar_cid, avatar_type, ...profile } of results ?? []) {
+		profiles.set(did, {
+			...profile,
+			...(website ? { website } : {}),
+			...(checked_at === null ? {} : { checkedAt: checked_at }),
+			...(avatar_cid && avatar_type ? { avatar: { cid: avatar_cid, type: avatar_type } } : {})
+		});
 	}
 	return profiles;
 }
 
-/** Keeps `profile` for the group, or with null removes what was kept. A profile that is the same
- *  as the one kept writes nothing. */
+/** Keeps `profile` for the group, as read at its host at `checkedAt`, or with null removes what was
+ *  kept. A profile that is the same as the one kept writes nothing, unless its checked time is more
+ *  than half of PROFILE_FRESH_MS old: so a group read on every view writes at most that often, and
+ *  is not read again for a visitor while someone reads it. */
 export async function cacheProfile(
 	db: Database,
 	did: string,
-	profile: StoredProfile | null
+	profile: StoredProfile | null,
+	checkedAt = Date.now()
 ): Promise<void> {
 	if (!profile) {
 		await db.prepare(`DELETE FROM ${PROFILES} WHERE did = ?`).bind(did).run();
@@ -535,13 +578,28 @@ export async function cacheProfile(
 	}
 	await db
 		.prepare(
-			`INSERT INTO ${PROFILES} (did, name, description, handle, website) VALUES (?, ?, ?, ?, ?)
+			`INSERT INTO ${PROFILES}
+				(did, name, description, handle, website, checked_at, avatar_cid, avatar_type)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (did) DO UPDATE SET
 				name = excluded.name, description = excluded.description, handle = excluded.handle,
-				website = excluded.website
+				website = excluded.website, checked_at = excluded.checked_at,
+				avatar_cid = excluded.avatar_cid, avatar_type = excluded.avatar_type
 			WHERE name IS NOT excluded.name OR description IS NOT excluded.description
-				OR handle IS NOT excluded.handle OR website IS NOT excluded.website`
+				OR handle IS NOT excluded.handle OR website IS NOT excluded.website
+				OR avatar_cid IS NOT excluded.avatar_cid OR avatar_type IS NOT excluded.avatar_type
+				OR checked_at IS NULL OR checked_at <= ?`
 		)
-		.bind(did, profile.name, profile.description, profile.handle, profile.website ?? null)
+		.bind(
+			did,
+			profile.name,
+			profile.description,
+			profile.handle,
+			profile.website ?? null,
+			checkedAt,
+			profile.avatar?.cid ?? null,
+			profile.avatar?.type ?? null,
+			checkedAt - PROFILE_FRESH_MS / 2
+		)
 		.run();
 }
