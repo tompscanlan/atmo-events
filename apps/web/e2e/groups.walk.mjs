@@ -8399,6 +8399,11 @@ async function startAgainAndWait(name) {
 	);
 	return ok.ok;
 }
+/** What the group page's Membership area says to a signed-in person whose own read of the group
+ *  could not be made just now, as when its host is down. */
+const MEMBERSHIP_UNCHECKED =
+	"Whether you're a member of this group couldn't be checked just now. Try again shortly.";
+const UNCHECKED_SAID = /whether you.re a member of this group couldn.t be checked/i;
 step(
 	'gh2-down',
 	'a-stopped-group-host-answers-in-time-and-gh-still-works',
@@ -8425,6 +8430,7 @@ step(
 		try {
 			note(`gh2's host stopped: ${containerHealth(GH2)}`);
 			const timed = {};
+			const full = {};
 			for (const [who, page] of [
 				['visitor', anon],
 				['mallory', mallory]
@@ -8434,16 +8440,10 @@ step(
 					.goto(groupUrl(g), { waitUntil: 'domcontentloaded', timeout: 60_000 })
 					.then((r) => r?.status())
 					.catch((e) => `error ${e.message.slice(0, 80)}`);
-				timed[who] = {
-					status: s,
-					ms: Date.now() - t0,
-					text: (await mainText(page).catch(() => '')).slice(0, 300)
-				};
+				const ms = Date.now() - t0;
+				full[who] = await mainText(page).catch(() => '');
+				timed[who] = { status: s, ms, text: full[who].slice(0, 300) };
 			}
-			t.shot = mallory;
-			await mallory
-				.screenshot({ path: shotPath('while-gh2-is-stopped'), fullPage: true })
-				.catch(() => {});
 			note(JSON.stringify(timed));
 			check(
 				'the gh2 group page answers within about 10 s, for a visitor and for mallory, with no error page',
@@ -8465,8 +8465,28 @@ step(
 				said.includes(g.name) && Object.values(offered).every((n) => n === 0),
 				`${JSON.stringify(offered)} ${said.slice(0, 160)}`
 			);
-			note(
-				`mallory's page ${/couldn.t be (checked|reached)|could not be (checked|reached)|try again shortly/i.test(said) ? 'says gh2 could not be reached or checked' : 'says nothing of gh2 being unreachable'}`
+			// Her Membership area says her membership could not be checked; a visitor, for whom
+			// nothing was tried, is told nothing of it.
+			const membership = mallory.getByRole('region', { name: /^membership$/i });
+			await membership
+				.getByText(MEMBERSHIP_UNCHECKED)
+				.waitFor({ timeout: 10_000 })
+				.catch(() => {});
+			t.shot = mallory;
+			await mallory
+				.screenshot({ path: shotPath('while-gh2-is-stopped'), fullPage: true })
+				.catch(() => {});
+			const area = ((await membership.innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ');
+			note(`mallory's Membership area with gh2 down: ${area.slice(0, 200)}`);
+			check(
+				`...and her Membership area says "${MEMBERSHIP_UNCHECKED}"`,
+				area.includes(MEMBERSHIP_UNCHECKED),
+				area.slice(0, 200) || full.mallory.slice(0, 300)
+			);
+			check(
+				'...while a signed-out visitor is not told their membership could not be checked',
+				!UNCHECKED_SAID.test(full.visitor) && (await anon.getByText(UNCHECKED_SAID).count()) === 0,
+				full.visitor.slice(0, 300)
 			);
 			const joins = { ask: offered.join };
 			const tried = await mallory.evaluate(async (groupDid) => {
@@ -8516,10 +8536,16 @@ step(
 			6,
 			5000
 		);
+		const after = await mainText(mallory).catch(() => '');
 		check(
 			'with gh2 started again, its group page offers mallory "Ask to join" again',
 			again.ok,
-			(await mainText(mallory).catch(() => '')).slice(0, 200)
+			after.slice(0, 200)
+		);
+		check(
+			'...and no longer says her membership could not be checked',
+			!UNCHECKED_SAID.test(after) && (await mallory.getByText(UNCHECKED_SAID).count()) === 0,
+			after.slice(0, 300)
 		);
 	},
 	// alice's linked first group stands in for her gh groups when the run has no open group.
