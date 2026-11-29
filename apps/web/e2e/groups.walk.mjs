@@ -38,6 +38,18 @@
 //   WALK_ATMO_LOG       the dev server's log, for the lines the walk looks for
 //   WALK_EVIDENCE_DIR   where walk.txt, walk.har, the screenshots and the server logs are written
 //   WALK_ONLY           sections or step names to run, comma separated
+//   WALK_LIST=1         print the steps a run with these settings would take, one per line, and exit
+//                       without opening a browser or touching the network
+//   WALK_CB_PORT        the port of the walk's own sign-in callback on 127.0.0.1 (default 39421), so
+//                       walks run side by side each listen on their own
+//   WALK_SIDE_DIR       a folder shared by walks run side by side, each against its own app on the one
+//                       network; with it, they take turns between steps as WALK_ALONE and WALK_LAST say
+//   WALK_LEG            this walk's name among them (default its run id)
+//   WALK_ALONE          steps or sections whose checks read a group host's or nginx's log, which does not
+//                       say which app asked: while this walk runs a stretch of them, the others wait
+//                       between steps, and it waits for their steps under way to end
+//   WALK_LAST           steps or sections that may run only once the other walks have ended (gh2-down
+//                       stops gh2): before the first, the walk waits until <WALK_SIDE_DIR>/others-ended exists
 //   WALK_OLDER_LINK     the DID of a group alice linked on an earlier build, for "Approve again"
 //   WALK_UNIT           the part of the feature the dev server's build has, when it is one of the
 //                       stacked parts on its own: link-group (link, list, browse, post as the group),
@@ -176,9 +188,12 @@ function check(label, ok, detail) {
 const note = (...a) => log(`     note: ${a.join(' ')}`);
 
 // ---------- the browser ----------
-const browser = await chromium.launch({
-	args: [`--host-resolver-rules=MAP *.${DOMAIN} 127.0.0.1`]
-});
+const LIST = process.env.WALK_LIST?.trim() === '1';
+const browser = LIST
+	? null
+	: await chromium.launch({
+			args: [`--host-resolver-rules=MAP *.${DOMAIN} 127.0.0.1`]
+		});
 let contexts = 0;
 const HAR_KEEPS =
 	/^(?!https:\/\/[^/]+\/(@fs|@vite|@id|node_modules|src|\.svelte-kit|_app\/immutable)\/)/;
@@ -543,13 +558,25 @@ async function makeResolvable(name) {
 	if (await resolves(name)) return true;
 	if (!/^[a-z0-9][a-z0-9.-]*\.local\.snowglobe\.at$/.test(name)) return false;
 	try {
-		execFileSync(
+		// Walks run side by side add names at the same time, and `sed -i` writes a new file each time,
+		// so one could lose another's line: the edits take turns under a lock.
+		const sed = [
 			'sudo',
-			['-n', 'sed', '-i', `/^# <<< test network/i 127.0.0.1 ${name}`, '/etc/hosts'],
-			{
-				stdio: 'ignore'
-			}
-		);
+			'-n',
+			'sed',
+			'-i',
+			`/^# <<< test network/i 127.0.0.1 ${name}`,
+			'/etc/hosts'
+		];
+		if (fs.existsSync('/usr/bin/flock'))
+			execFileSync(
+				'flock',
+				['-w', '60', path.join(os.tmpdir(), 'groups-walk-hosts.lock'), ...sed],
+				{
+					stdio: 'ignore'
+				}
+			);
+		else execFileSync(sed[0], sed.slice(1), { stdio: 'ignore' });
 		addedNames.push(name);
 	} catch {
 		return false;
@@ -614,7 +641,7 @@ async function createGroup(
 // ---------- signing in as a group with an app of the walk's own ----------
 // A loopback OAuth client, so the walk can change what only an admin can: the meta space's policy,
 // and who holds a role. The person approves in the host's console, as for atmo.
-const CB_PORT = 39421;
+const CB_PORT = Number(process.env.WALK_CB_PORT?.trim() || 39421);
 const REDIRECT = `http://127.0.0.1:${CB_PORT}/cb`;
 async function signInAsGroup(page, who, group, scope) {
 	const app = new OAuthClient({
@@ -1457,15 +1484,20 @@ step(
 		// behind the network's nginx, whose access log shows each request to its public name.
 		// The host keeps a client's metadata for ten minutes, so the fetch may be from an earlier
 		// run's link a few minutes back: look back that far, for a request that no browser made.
+		// The log's lines do not name the host asked, and other apps on the network (atmo2, atmo3) serve
+		// the same path: this app's own metadata is told apart by its size, as each names its own address.
+		const own = await getJson(`${ATMO}/oauth/group/client-metadata.json`);
+		const size = Buffer.byteLength(own.text);
 		const log = dockerLogs('atmogroups-nginx-1', new Date(S.linkedSince.getTime() - 11 * 60_000));
 		const lines = log
 			.split('\n')
 			.filter((l) => l.includes('GET /oauth/group/client-metadata.json'))
-			.filter((l) => !l.includes('Mozilla'));
+			// not a browser's, nor the walk's own (Node's fetch says "node")
+			.filter((l) => !l.includes('Mozilla') && !l.includes('"node"'));
 		check(
 			"the host fetched atmo's group client metadata (within the ten minutes it keeps it), and it answered 200",
-			lines.some((l) => / 200 /.test(l)),
-			lines.slice(-3).join(' | ').slice(0, 300) || 'no such request in the nginx log'
+			lines.some((l) => l.includes(` 200 ${size} `)),
+			`${size} bytes here; ${lines.slice(-3).join(' | ').slice(0, 300) || 'no such request in the nginx log'}`
 		);
 		const pars = hostRequests(S.linkedSince).filter((r) => r.route === '/oauth/par');
 		check(
@@ -6447,7 +6479,11 @@ step(
 			await page.goto(homeUrl(), { waitUntil: 'networkidle' });
 			const home = await page.locator('main a', { hasText: MO_EVENT }).count();
 			const yours = await yourEventsSection(page).count();
-			const yoursHas = await yourEventsSection(page).getByTestId('your-members-only-event').count();
+			// Mallory's own cards from other runs' groups she belongs to are hers to see: this event's only.
+			const yoursHas = await yourEventsSection(page)
+				.getByTestId('your-members-only-event')
+				.filter({ hasText: MO_EVENT })
+				.count();
 			await page.goto(bobProfile, { waitUntil: 'networkidle' });
 			const profile = (await body(page)).includes(MO_EVENT);
 			const ics = await getJson(`${ATMO}/p/${BOB.handle}/calendar.ics`);
@@ -6463,7 +6499,7 @@ step(
 		t.shot = mallory;
 		note(JSON.stringify(seen));
 		check(
-			"while bob, a member, is going to it: neither mallory (signed in, not a member) nor a signed-out visitor sees it on their home page (nor any members-only card in mallory's \"Your events\"), on bob's profile, or in bob's calendar feed",
+			"while bob, a member, is going to it: neither mallory (signed in, not a member) nor a signed-out visitor sees it on their home page (nor its members-only card in mallory's \"Your events\"), on bob's profile, or in bob's calendar feed",
 			Object.values(seen).every(
 				(x) => x.home === 0 && x.membersOnlyCards === 0 && !x.bobsProfile && !x.bobsFeed
 			),
@@ -8652,8 +8688,13 @@ if (SEPARATE === 'blocked')
 				asked.length === 0,
 				JSON.stringify(asked.slice(0, 5))
 			);
-			const ghPage = FROM.go ? await status(alice, groupUrl(FROM.go)) : 200;
-			check("a gh group's page still answers", ghPage === 200, String(ghPage));
+			// The full run's gh group (setup/more-groups makes it): with none, there is nothing to check.
+			const ghPage = FROM.go ? await status(alice, groupUrl(FROM.go)) : 0;
+			check(
+				"a gh group's page still answers",
+				ghPage === 200,
+				FROM.go ? String(ghPage) : 'no gh group in WALK_GROUPS_FROM'
+			);
 		},
 		{ needs: ['people-sign-in'] }
 	);
@@ -9277,6 +9318,89 @@ function selected() {
 	return defined.filter((s) => wanted.has(s));
 }
 
+if (LIST) {
+	for (const s of selected())
+		console.log(`${String(s.n).padStart(2, '0')} ${s.section}/${s.name}${s.todo ? ' (skip)' : ''}`);
+	process.exit(0);
+}
+// ---------- walks side by side (WALK_SIDE_DIR): taking turns between steps ----------
+// Each walk marks `busy-<leg>` while a step runs and `alone-<leg>` while it wants or holds the hosts to
+// itself; a mark holds the walk's process id, so one left by a walk that has ended counts for nothing.
+const SIDE = process.env.WALK_SIDE_DIR?.trim() || '';
+const LEG = process.env.WALK_LEG?.trim() || RUN;
+const namesIn = (v) =>
+	(process.env[v] ?? '')
+		.split(',')
+		.map((x) => x.trim())
+		.filter(Boolean);
+const ALONE = namesIn('WALK_ALONE');
+const LAST = namesIn('WALK_LAST');
+if ((ALONE.length || LAST.length) && !SIDE)
+	throw new Error('WALK_ALONE and WALK_LAST need WALK_SIDE_DIR');
+if (SIDE) fs.mkdirSync(SIDE, { recursive: true });
+const named = (list, s) => list.includes(s.name) || list.includes(s.section);
+const sideMark = (kind) => path.join(SIDE, `${kind}-${LEG}`);
+const mark = (kind) => fs.writeFileSync(sideMark(kind), String(process.pid));
+const unmark = (kind) => fs.rmSync(sideMark(kind), { force: true });
+function othersMarked(kind) {
+	return fs
+		.readdirSync(SIDE)
+		.filter((f) => f.startsWith(`${kind}-`) && f !== `${kind}-${LEG}`)
+		.filter((f) => {
+			try {
+				process.kill(Number(fs.readFileSync(path.join(SIDE, f), 'utf8')), 0);
+				return true;
+			} catch {
+				return false;
+			}
+		})
+		.map((f) => f.slice(kind.length + 1));
+}
+let holdsAlone = false;
+let waitedInAll = 0;
+/** Before a step: waits for this walk's turn. Returns an error if it waited too long. */
+async function takeTurn(s) {
+	if (!SIDE) return '';
+	const from = Date.now();
+	const tooLong = () => Date.now() - from > 90 * 60_000;
+	const wantsAlone = named(ALONE, s);
+	if (!wantsAlone && holdsAlone) {
+		unmark('alone');
+		holdsAlone = false;
+	}
+	if (named(LAST, s))
+		while (!fs.existsSync(path.join(SIDE, 'others-ended'))) {
+			if (tooLong()) return 'the other walks did not end within 90 minutes';
+			await sleep(2000);
+		}
+	if (wantsAlone) {
+		if (!holdsAlone) mark('alone');
+		holdsAlone = true;
+		// The others' steps under way end first, and a walk ahead by name that also wants the hosts goes first.
+		while (othersMarked('busy').length || othersMarked('alone').some((x) => x < LEG)) {
+			if (tooLong()) return 'the other walks did not finish their steps within 90 minutes';
+			await sleep(1000);
+		}
+		mark('busy');
+	} else
+		for (;;) {
+			mark('busy');
+			if (!othersMarked('alone').length) break;
+			unmark('busy');
+			while (othersMarked('alone').length) {
+				if (tooLong()) return 'another walk held the hosts for 90 minutes';
+				await sleep(1000);
+			}
+		}
+	const waited = Date.now() - from;
+	if (waited > 1500) {
+		waitedInAll += waited;
+		log(`# waited ${Math.round(waited / 1000)} s for the other walks (WALK_SIDE_DIR)`);
+	}
+	return '';
+}
+const endTurn = () => SIDE && unmark('busy');
+
 const results = [];
 log(`# atmo groups walk, run ${RUN}, ${WALK_START.toISOString()}`);
 log(`# atmo ${ATMO}, group host ${HOST}, accounts ${ALICE.handle} and ${BOB.handle}`);
@@ -9299,6 +9423,13 @@ for (const s of plan) {
 		log(`${label}\n     BLOCKED: ${blocker.step.name} did not pass`);
 		continue;
 	}
+	const turn = await takeTurn(s);
+	if (turn) {
+		r.state = 'fail';
+		r.error = turn;
+		log(`${label}\n     FAIL ${turn}`);
+		continue;
+	}
 	log(label);
 	r.shot = null;
 	try {
@@ -9318,7 +9449,12 @@ for (const s of plan) {
 		const page = r.shot ?? S.pages.alice;
 		await page?.screenshot({ path: shotPath(s.name), fullPage: true }).catch(() => {});
 	}
+	endTurn();
 	log(`     => ${r.state.toUpperCase()}`);
+}
+if (SIDE) {
+	if (holdsAlone) unmark('alone');
+	log(`# waited ${Math.round(waitedInAll / 1000)} s in all for the other walks`);
 }
 
 // ---------- evidence at the end ----------
