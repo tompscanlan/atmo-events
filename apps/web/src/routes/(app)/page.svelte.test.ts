@@ -25,7 +25,7 @@ const DINNER = event(
 const PICNIC = event('at://did:plc:host/community.lexicon.calendar.event/3lpicnic', 'Picnic');
 
 function markup(
-	privateLinks: Record<string, { href: string }>,
+	privateLinks: Record<string, { href: string; group?: { name: string } }>,
 	{ incomplete = false, mine = [DINNER, PICNIC] } = {}
 ) {
 	return render(HomePage, {
@@ -100,5 +100,32 @@ describe('Your events on the home page', () => {
 		expect(sources).toContain('/p/did%3Aplc%3Ahost/private/3ldinner/picture/bafkreidinner');
 		expect(sources.filter((src) => src.includes('bafkreidinner'))).toHaveLength(1);
 		expect(sources.find((src) => src.includes('bafkreipicnic'))).toMatch(/^https:\/\/cdn\./);
+	});
+
+	it('marks a members-only event of their group as one, with the group’s name, and no picture', () => {
+		const supper = {
+			...DINNER,
+			media: [
+				{
+					role: 'thumbnail',
+					content: {
+						$type: 'blob' as const,
+						ref: { $link: 'bafkreisup' },
+						mimeType: 'image/png',
+						size: 1
+					}
+				}
+			]
+		};
+		const href = '/groups/did%3Aplc%3Agroup/events/3ldinner';
+		const body = markup(
+			{ [DINNER.uri]: { href, group: { name: 'Knitters' } } },
+			{ mine: [supper as FlatEventRecord] }
+		);
+		expect(body).toContain('data-testid="your-members-only-event"');
+		expect(body).not.toContain('your-private-event');
+		expect(body).toContain(`href="${href}"`);
+		expect(shown(body)).toContain('Members-only event · Knitters');
+		expect(body).not.toContain('/private/3ldinner/picture/');
 	});
 });

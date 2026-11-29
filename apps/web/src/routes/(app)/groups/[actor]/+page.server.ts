@@ -2,15 +2,40 @@ import { env } from 'cloudflare:workers';
 import type { ActorIdentifier } from '@atcute/lexicons';
 import { getServerClient } from '#lib/contrail/index.js';
 import { EMPTY_ONGOING, ongoingQuery } from '#lib/contrail/ongoing.js';
-import { flattenEventRecords, listAuthoredEventsFromContrail } from '#lib/contrail.js';
+import {
+	flattenEventRecords,
+	listAuthoredEventsFromContrail,
+	type FlatEventRecord
+} from '#lib/contrail.js';
 import { hasEnded } from '#lib/past-events.js';
 import { getProfileCounts } from '#lib/server/profile-counts.js';
+import { holdsJoin } from '#lib/groups/scopes.js';
 import { groupAccess } from '#lib/groups/permissions-asked.js';
-import { groupView, type LinkedGroup } from '#lib/groups/server/context.js';
+import {
+	isUngranted,
+	listMembersOnlyEvents,
+	MEMBERS_ONLY_LIST_LIMIT,
+	upcoming,
+	type CalendarPrivacy
+} from '#lib/groups/server/calendar-read.js';
+import {
+	groupView,
+	requireGroupWriter,
+	type GroupView,
+	type LinkedGroup
+} from '#lib/groups/server/context.js';
 import type { GroupAbilities } from '#lib/groups/scopes.js';
 import { requireGroupsEnabled } from '#lib/groups/server/enabled.js';
-import { callerSession } from '#lib/private-events/server/caller.js';
+import {
+	membersOnlyOnApproval,
+	readCalendarSpace,
+	type CalendarSpaceState
+} from '#lib/groups/server/group-events.js';
+import { personReader, readRolesAsPerson } from '#lib/groups/server/person.js';
+import { callerSession, type CallerSession } from '#lib/private-events/server/caller.js';
 import { spacesServer } from '#lib/private-events/server/enabled.js';
+import { holdsGuestGrant } from '#lib/private-events/scopes.js';
+import { errorKind } from '#lib/spaces/server/xrpc.js';
 
 /** Back from the group host with nothing new approved, to someone whose link still works, which the
  *  group host left as it was. */
@@ -30,7 +55,7 @@ const NOT_POSTING_NOTICES = {
 
 /** Back from approving at the group host, worded from what the link may do. */
 const linkedNotice = (can: GroupAbilities) =>
-	can.post
+	can.post || can.membersOnly
 		? 'Approved. You can now post its events here.'
 		: "Approved, but your role in this group doesn't include posting events. An admin can change that at the group host.";
 
@@ -52,6 +77,88 @@ function linkNotice(
 		return UNCHANGED_NOTICES[link as keyof typeof UNCHANGED_NOTICES];
 	}
 	return link === 'linked' ? linkedNotice(linked.can) : null;
+}
+
+/** Members-only events are on, and the link may post them. */
+const membersOnlyOn = (linked: LinkedGroup | null, calendar: CalendarSetup | null) =>
+	calendar === 'ready' && Boolean(linked?.can.membersOnly);
+
+/** Back from the group host with members-only events on: shown as done, not as a hint. */
+const membersOnlyDone = (
+	link: string | null,
+	linked: LinkedGroup | null,
+	calendar: CalendarSetup | null
+) => link === 'linked' && membersOnlyOn(linked, calendar);
+
+/** Back from the group host to someone whose link may turn members-only events on or post them, or
+ *  could post them once approved again, worded from where that stands now: on, or still waiting for
+ *  the host's approval of the calendar, the calendar being made already. Null otherwise, for the
+ *  link's own notice. */
+function membersOnlyNotice(
+	link: string | null,
+	linked: LinkedGroup | null,
+	calendar: CalendarSetup | null,
+	groupName: string
+): string | null {
+	if (!link || !linked || !calendar) return null;
+	const on = membersOnlyOn(linked, calendar);
+	if (link === 'linked') {
+		if (on) return `Done. Members-only events are on for ${groupName}.`;
+		// One whose role can't post there and who can't turn them on gets the link's own notice.
+		return calendar === 'ready' || (calendar === 'no-role' && linked.can.turnOnMembersOnly)
+			? "Approved, but the group host didn't let atmo post to the members' calendar, so members-only events aren't on yet."
+			: null;
+	}
+	if (on || calendar !== 'ready') return null;
+	if (link === 'not-approved') {
+		return "Members-only events aren't on yet: the group host wasn't approved.";
+	}
+	if (link === 'unreachable') {
+		return "Members-only events aren't on yet: the group host couldn't be reached. Try again shortly.";
+	}
+	return null;
+}
+
+/** `unread` says why `events` is empty when they could not be read; `stoppedAt`, the limit the list
+ *  stopped at with more to read, so an upcoming event may be missing. */
+interface MembersOnlySlice {
+	events: FlatEventRecord[];
+	unread: boolean;
+	stoppedAt: number | null;
+	/** Whether their calendar is still for members alone, as read with them. */
+	privacy: CalendarPrivacy;
+}
+
+/** The group's members-only events, for a member whose own sign-in may read them, or else through
+ *  a link that may post them. Null for anyone else, so the page is the same whether the group has
+ *  any or not; and null when the host lets neither read the calendar space, or it is not there. */
+async function membersOnlySlice(
+	group: GroupView,
+	person: CallerSession | null
+): Promise<MembersOnlySlice | 'ungranted' | null> {
+	const own = person && group.member === true && holdsGuestGrant(person.scope) ? person : null;
+	const link = !own && group.linked?.can.membersOnly && person ? person.did : null;
+	if (!own && !link) return null;
+	try {
+		const holder = own ?? (await requireGroupWriter(group.did, link));
+		let list = await listMembersOnlyEvents(holder, group.did).catch((e) => {
+			// Their own server's refusal of what their sign-in grants, not the group's of them.
+			if (own && isUngranted(e)) return 'ungranted' as const;
+			throw e;
+		});
+		// A member the host does not let read it themselves, as one who holds only a role the
+		// calendar's policy gives no `read`, may still hold a link that reads it.
+		if ((!list || list === 'ungranted') && own && group.linked?.can.membersOnly) {
+			const writer = await requireGroupWriter(group.did, own.did);
+			list = (await listMembersOnlyEvents(writer, group.did)) ?? list;
+		}
+		if (!list || list === 'ungranted') return list || null;
+		const stoppedAt = list.cutOff ? MEMBERS_ONLY_LIST_LIMIT : null;
+		return { events: upcoming(list.events), unread: false, stoppedAt, privacy: list.privacy };
+	} catch (e) {
+		console.error(`[groups] members-only events unread for a group page: ${errorKind(e)}`);
+		return { events: [], unread: true, stoppedAt: null, privacy: 'unknown' };
+	}
 }
 
 /** As many of each kind of event as a person's profile shows of theirs. */
@@ -93,17 +200,70 @@ async function hostedEvents(actor: ActorIdentifier) {
 	};
 }
 
+/** `no-role`: the calendar is ready, but the person's roles have no grant in its policy that posts
+ *  there, so approving their link again would not let it. */
+type CalendarSetup = CalendarSpaceState | 'no-role';
+
+/** For a member whose link was approved before members-only events were on, read with their own
+ *  sign-in when it holds what reading the calendar takes: whether approving the link again would
+ *  let it post them. Null otherwise, and when that could not be read. */
+async function calendarOnApproval(
+	group: GroupView,
+	person: CallerSession | null
+): Promise<CalendarSetup | null> {
+	if (!person || group.member !== true || !holdsGuestGrant(person.scope)) return null;
+	return membersOnlyOnApproval(personReader(person), group.did, person.did).catch((e) => {
+		console.info(`[groups] the calendar unread for a link approved before it: ${errorKind(e)}`);
+		return null;
+	});
+}
+
+/** Whether members-only events are on, for a link that may turn them on or post them, or whose
+ *  member could post them once it is approved again; null for any other caller, and for a link the
+ *  host refuses now. */
+async function calendarState(
+	group: GroupView,
+	callerDid: string | null,
+	person: CallerSession | null
+): Promise<CalendarSetup | null> {
+	const can = group.linked?.can;
+	if (!can) return null;
+	if (!(can.turnOnMembersOnly || can.membersOnly)) return calendarOnApproval(group, person);
+	let space;
+	try {
+		space = await readCalendarSpace(await requireGroupWriter(group.did, callerDid));
+	} catch (e) {
+		console.warn(`[groups] the calendar space was not checked for a link: ${errorKind(e)}`);
+		return null;
+	}
+	if (space.state !== 'ready' || can.membersOnly || !person) return space.state;
+	const roles = await readRolesAsPerson(personReader(person), group.did, person.did).catch((e) => {
+		console.info(`[groups] roles unread for the calendar's setup: ${errorKind(e)}`);
+		return null;
+	});
+	return roles && !roles.some((role) => space.posters.includes(role)) ? 'no-role' : 'ready';
+}
+
 export async function load({ params, locals, url, setHeaders }) {
 	requireGroupsEnabled();
 	// What's on it depends on who's asking.
 	setHeaders({ 'cache-control': 'no-store' });
 	const person = locals.did ? await callerSession(locals.session ?? null) : null;
 	const group = await groupView(params.actor, locals.did, person);
-	const access = group.askAccess && person ? groupAccess(url, person.did) : null;
-	const [events, eventCounts] = await Promise.all([
+	/** A member whose own sign-in can't open members-only events. */
+	const needsGuest = group.member === true && person !== null && !holdsGuestGrant(person.scope);
+	const [events, eventCounts, slice, calendar] = await Promise.all([
 		hostedEvents(group.did as ActorIdentifier),
-		getProfileCounts(env.DB, group.did)
+		getProfileCounts(env.DB, group.did),
+		membersOnlySlice(group, person),
+		calendarState(group, locals.did, person)
 	]);
+	// Or one whose own server refused what their sign-in grants.
+	const forMembersOnly = needsGuest || slice === 'ungranted';
+	const membersOnly = slice === 'ungranted' ? null : slice;
+	const access =
+		(group.askAccess || forMembersOnly) && person ? groupAccess(url, person.did) : null;
+	const link = url.searchParams.get('link');
 	return {
 		pageTitle: group.name,
 		pageDescription: group.description ?? `Events from ${group.name}.`,
@@ -111,11 +271,24 @@ export async function load({ params, locals, url, setHeaders }) {
 		...events,
 		/** How many public events it has made, as a profile counts a person's. */
 		eventsCreated: eventCounts?.created ?? null,
+		/** Members-only events, only for someone who may see them. */
+		membersOnly,
+		/** Whether members-only events are on, for a link that may turn them on or post them. */
+		calendar,
 		signedIn: Boolean(locals.did),
 		you: locals.did,
+		/** Their sign-in lacks some of what joining asks for, as one granted before it was all asked
+		 *  may: a join goes to their server for it first. */
+		joinAsks: person !== null && !holdsJoin(person.scope),
 		/** What the person's own sign-in needs before they can join or see the group as a member. */
 		access,
+		/** The ask is for members-only events: they are a member already. */
+		accessForMembersOnly: forMembersOnly,
 		spacesServer: access === 'refused' ? spacesServer() : null,
-		notice: linkNotice(url.searchParams.get('link'), group.linked, Boolean(locals.did))
+		notice:
+			membersOnlyNotice(link, group.linked, calendar, group.name) ??
+			linkNotice(link, group.linked, Boolean(locals.did)),
+		/** The notice says something just finished, and is shown as done. */
+		noticeDone: membersOnlyDone(link, group.linked, calendar)
 	};
 }

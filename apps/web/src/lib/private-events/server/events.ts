@@ -10,6 +10,8 @@ import {
 	type FlatEventRecord
 } from '#lib/contrail.js';
 import { actorToDid } from '#lib/actor.js';
+import { mayBeGroupCalendar } from '#lib/groups/server/listed-calendar.js';
+import { myGroupEvents } from '#lib/groups/server/your-group-events.js';
 import { timeLimitedNetwork } from '#lib/spaces/server/other-servers.js';
 import { isSpaceAccessDenied } from '#lib/spaces/server/space-credential.js';
 import {
@@ -579,6 +581,9 @@ async function listedSpaces(
 export interface MyPrivateEvent {
 	event: FlatEventRecord;
 	href: string;
+	/** For a group's members-only event: the group, by its public name, else its handle,
+	 *  else its DID. */
+	group?: { name: string };
 }
 
 interface MyPrivateEvents {
@@ -587,33 +592,54 @@ interface MyPrivateEvents {
 	incomplete: boolean;
 }
 
+/** Which of theirs to read: private events, and the members-only events of their groups, each on
+ *  its own condition. A group not read by `groupsBy` is left out; `keepGoing` gets its read. */
+export interface Wanted {
+	privateEvents: boolean;
+	groups: boolean;
+	groupsBy?: number;
+	keepGoing?: (reading: Promise<unknown>) => void;
+}
+
 /** Events they host or have answered, by their own PDS. It keeps spaces they were taken off or never
- *  let into, and misses ones they haven't written in, so each is read before it is listed. */
-export async function myPrivateEvents(caller: CallerSession): Promise<MyPrivateEvents> {
+ *  let into, and misses ones they haven't written in, so each is read before it is listed. With
+ *  `groups`, also the members-only events they are going to or interested in, from the calendar
+ *  spaces of groups it lists; `incomplete` says nothing of those, which are left out one group at a
+ *  time. */
+export async function myPrivateEvents(
+	caller: CallerSession,
+	wanted: Wanted = { privateEvents: true, groups: false }
+): Promise<MyPrivateEvents> {
 	// Without a guest's grant, the PDS answers only for their own spaces.
 	const { spaces, cutOff } = await listedSpaces(caller, !holdsGuestGrant(caller.scope));
 
 	const reader = credentialSpaceReader(caller);
 	let unread = 0;
-	const events = await Promise.all(
-		spaces.map(async (uri): Promise<MyPrivateEvent | null> => {
-			const parsed = parseSpaceUri(uri);
-			if (!parsed) return null;
-			const address = singleEvent(parsed.authority, parsed.key);
-			const event = await readEvent(reader, address).catch((e) => {
-				console.info(`[private-events] a space unread for the list: ${errorKind(e)}`);
-				unread++;
-				return null;
-			});
-			if (!event) return null;
-			const hostHandle = await verifiedHandle(parsed.authority);
-			return { event, href: privateEventPath(hostHandle ?? parsed.authority, parsed.key) };
-		})
-	);
+	const [events, inGroups] = await Promise.all([
+		Promise.all(
+			(wanted.privateEvents ? spaces : []).map(async (uri): Promise<MyPrivateEvent | null> => {
+				const parsed = parseSpaceUri(uri);
+				if (!parsed) return null;
+				const address = singleEvent(parsed.authority, parsed.key);
+				const event = await readEvent(reader, address).catch((e) => {
+					console.info(`[private-events] a space unread for the list: ${errorKind(e)}`);
+					if (!mayBeGroupCalendar(caller.did, parsed)) unread++;
+					return null;
+				});
+				if (!event) return null;
+				const hostHandle = await verifiedHandle(parsed.authority);
+				return { event, href: privateEventPath(hostHandle ?? parsed.authority, parsed.key) };
+			})
+		),
+		wanted.groups && holdsGuestGrant(caller.scope)
+			? myGroupEvents(caller, spaces, wanted.groupsBy ?? Infinity, wanted.keepGoing)
+			: []
+	]);
 	return {
-		events: events
-			.filter((event): event is MyPrivateEvent => event !== null)
-			.sort((a, b) => Date.parse(a.event.startsAt) - Date.parse(b.event.startsAt)),
-		incomplete: cutOff || unread > 0
+		events: [
+			...events.filter((event): event is MyPrivateEvent => event !== null),
+			...inGroups
+		].sort((a, b) => Date.parse(a.event.startsAt) - Date.parse(b.event.startsAt)),
+		incomplete: wanted.privateEvents && (cutOff || unread > 0)
 	};
 }
