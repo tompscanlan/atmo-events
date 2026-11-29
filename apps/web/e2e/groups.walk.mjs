@@ -40,8 +40,9 @@
 //   WALK_ONLY           sections or step names to run, comma separated
 //   WALK_LIST=1         print the steps a run with these settings would take, one per line, and exit
 //                       without opening a browser or touching the network
-//   WALK_CB_PORT        the port of the walk's own sign-in callback on 127.0.0.1 (default 39421), so
-//                       walks run side by side each listen on their own
+//   WALK_CB_PORT        the port of the walk's own sign-in callback on 127.0.0.1 (default 29421), so
+//                       walks run side by side each listen on their own; below the system's range
+//                       of ports for outgoing connections (32768 up), which can hold one there
 //   WALK_SIDE_DIR       a folder shared by walks run side by side, each against its own app on the one
 //                       network; with it, they take turns between steps as WALK_ALONE and WALK_LAST say
 //   WALK_LEG            this walk's name among them (default its run id)
@@ -641,7 +642,7 @@ async function createGroup(
 // ---------- signing in as a group with an app of the walk's own ----------
 // A loopback OAuth client, so the walk can change what only an admin can: the meta space's policy,
 // and who holds a role. The person approves in the host's console, as for atmo.
-const CB_PORT = Number(process.env.WALK_CB_PORT?.trim() || 39421);
+const CB_PORT = Number(process.env.WALK_CB_PORT?.trim() || 29421);
 const REDIRECT = `http://127.0.0.1:${CB_PORT}/cb`;
 async function signInAsGroup(page, who, group, scope) {
 	const app = new OAuthClient({
@@ -666,7 +667,14 @@ async function signInAsGroup(page, who, group, scope) {
 		cb = new URL(rq.url, REDIRECT);
 		rs.end('ok');
 	});
-	await new Promise((r) => server.listen(CB_PORT, '127.0.0.1', r));
+	// A port already taken fails the step, rather than ending the whole walk.
+	await new Promise((resolve, reject) => {
+		server.once('error', reject);
+		server.listen(CB_PORT, '127.0.0.1', () => {
+			server.off('error', reject);
+			resolve();
+		});
+	});
 	try {
 		await page.goto(url.toString(), { waitUntil: 'load', timeout: 60_000 });
 		await through(page, who, () => cb !== null);
@@ -8756,9 +8764,14 @@ if (SEPARATE === 'groups-on')
 			]) {
 				if (!g) continue;
 				const s = await status(alice, groupUrl(g));
+				const shown = await heading(alice);
+				await alice
+					.screenshot({ path: shotPath(`groups-on-${k}`), fullPage: true })
+					.catch(() => {});
 				pages[k] = {
 					status: s,
-					named: (await heading(alice)) === g.name,
+					named: shown === g.name,
+					...(shown === g.name ? {} : { heading: shown, expected: g.name }),
 					ask: await alice
 						.getByRole('button', { name: /^ask to join$|^join this group$|^join$/i })
 						.count()
