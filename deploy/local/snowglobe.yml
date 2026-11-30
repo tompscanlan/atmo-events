@@ -1,0 +1,56 @@
+# A test network on this machine for atmo with groups, as Lighthouse runs it: two group hosts
+# (bluesky-social/group-host 0.6.1, snowglobe's kind atgrp), PDSes on the spaces alpha of 24 Nov, one
+# release PDS whose people have no spaces, and the org.atgrp and calendar lexicons published. Every
+# account here is made up. Needs snowglobe 0.8.0 (deploy/local/README.md).
+globe: groupslocal # every name is under groupslocal.local.snowglobe.at
+
+pds:
+  - name: alpha # handles <name>.groupslocal.local.snowglobe.at
+    image: spaces-alpha-20261124
+    bare_handles: true
+    invites: required
+  - name: beta # handles <name>.beta.groupslocal.local.snowglobe.at
+    image: spaces-alpha-20261124
+  - name: regular # a release without spaces
+    image: ghcr.io/bluesky-social/pds:0.4.5037
+
+grouphosts:
+  - name: gh # https://gh.groupslocal.local.snowglobe.at, atmo's GROUP_HOST_URL
+    kind: atgrp
+  - name: gh2 # a second group host, which atmo is not set to
+    kind: atgrp
+
+services:
+  relay: auto
+  jetstream: true
+  slingshot: true
+  cdn: true
+  pdsls: false
+
+lexicons:
+  authority: alpha
+  publish: ../snowglobe/lexicons # the spec's org.atgrp, and the calendar space type and set
+
+accounts:
+  - alice@alpha
+  - bob@alpha
+  - mallory@alpha
+  - dana@beta
+  - carol@regular
+
+apps:
+  - name: atmo # https://atmo.app.groupslocal.local.snowglobe.at -> port 5454 on this machine
+    local: { port: 5454 }
+    env:
+      CLOUDFLARE_INCLUDE_PROCESS_ENV: 'true'
+      OAUTH_PUBLIC_URL: ${apps.atmo.url}
+      GROUP_HOST_URL: ${grouphosts.gh.url}
+      PUBLIC_PLC_URL: ${services.plc.url}
+      PUBLIC_SLINGSHOT_URL: ${services.slingshot.url}
+      PUBLIC_JETSTREAM_URL: ${services.jetstream.url}
+      PUBLIC_RELAY_URLS: ${services.relay.url}
+      PUBLIC_SIGNUP_PDS_URL: ${pds.alpha.url}
+      SPACES_PDS_URL: ${pds.alpha.url}
+      PRIVATE_EVENTS: 'true'
+      PUBLIC_CDN_URL: https://cdn.groupslocal.local.snowglobe.at
+      PUBLIC_DOH_URL: https://plc.groupslocal.local.snowglobe.at/dns-query
