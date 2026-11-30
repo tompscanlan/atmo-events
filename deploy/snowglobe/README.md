@@ -42,8 +42,9 @@ the same build fast-forwards it.
   `org.atgrp.authParticipate` set a person's join asks for, and Lexicon Community's calendar
   lexicons, `community.lexicon.calendar.collection` (the private events space type; its `title` is
   what the consent screen shows) and the `community.lexicon.calendar.authFull` set. `lexicons/`
-  here holds the 34 as they were tried (`snowglobe lexicons deploy/snowglobe/lexicons` publishes
-  them to a globe's lexicon authority). The `org.atgrp` ones are the spec's; group-host 0.6.1
+  here holds them as they were tried, and `app.bsky.authCreatePosts`, which a person's sign-in
+  already asks for (a globe that runs atmo today has it). `snowglobe lexicons
+  deploy/snowglobe/lexicons` publishes all 35 to a globe's lexicon authority. The `org.atgrp` ones are the spec's; group-host 0.6.1
   carries a later copy, whose `authParticipate` also names three of the host's own methods.
 - **The group host able to read `community.lexicon.calendar.authFull`.** A group's sign-in asks
   for that set, and the group host reads another app's set from DNS (`_lexicon.calendar.lexicon.community`,
