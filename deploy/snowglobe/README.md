@@ -41,7 +41,10 @@ the same build fast-forwards it.
   (a failed lookup sticks for about 5 minutes): the spec's 32 `org.atgrp` lexicons, whose
   `org.atgrp.authParticipate` set a person's join asks for, and Lexicon Community's calendar
   lexicons, `community.lexicon.calendar.collection` (the private events space type; its `title` is
-  what the consent screen shows) and the `community.lexicon.calendar.authFull` set.
+  what the consent screen shows) and the `community.lexicon.calendar.authFull` set. `lexicons/`
+  here holds the 34 as they were tried (`snowglobe lexicons deploy/snowglobe/lexicons` publishes
+  them to a globe's lexicon authority). The `org.atgrp` ones are the spec's; group-host 0.6.1
+  carries a later copy, whose `authParticipate` also names three of the host's own methods.
 - **The group host able to read `community.lexicon.calendar.authFull`.** A group's sign-in asks
   for that set, and the group host reads another app's set from DNS (`_lexicon.calendar.lexicon.community`,
   through its `DNS_OVER_HTTPS`), then from the globe's PLC and PDS. A set published only on the
