@@ -75,7 +75,7 @@ async function openManage() {
 const atHost = () => page.getByRole('link', { name: 'Manage at host.example' });
 const shown = () => (document.body.textContent ?? '').replace(/\s+/g, ' ');
 const SAID =
-	'At the group host Members, requests to join, roles, name and description are changed there.';
+	'At the group host Name, description, roles, invites and moderation are changed there.';
 
 afterEach(() => vi.resetAllMocks());
 

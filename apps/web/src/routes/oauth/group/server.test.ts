@@ -215,6 +215,24 @@ describe('the callback', () => {
 		});
 	});
 
+	it('goes back to the members page it was approved from, but not when the link was dropped', async () => {
+		mocks.finishGroupLink.mockResolvedValue({ ok: true, groupDid: GROUP, then: 'members' });
+		await expect(GET(callback(ALICE))).rejects.toMatchObject({
+			location: `/groups/${GROUP}/members`
+		});
+		mocks.finishGroupLink.mockResolvedValue({
+			ok: true,
+			groupDid: GROUP,
+			then: 'members',
+			canPost: false,
+			dropped: true
+		});
+		mocks.isDeclared.mockResolvedValue(true);
+		await expect(GET(callback(ALICE))).rejects.toMatchObject({
+			location: `/groups/${GROUP}?link=no-posting`
+		});
+	});
+
 	it("goes back to the group's page, to say so, when the approval doesn't let atmo post", async () => {
 		mocks.finishGroupLink.mockResolvedValue({
 			ok: true,

@@ -52,5 +52,7 @@ export async function GET({ url, locals }) {
 	if (result.then === 'post' && result.canPost) {
 		redirect(303, groupPath(result.groupDid, 'events/new'));
 	}
+	// Back to the members page it was approved from, which shows what the link may do there.
+	if (result.then === 'members') redirect(303, groupPath(result.groupDid, 'members'));
 	redirect(303, `${groupPath(result.groupDid)}?link=linked`);
 }
