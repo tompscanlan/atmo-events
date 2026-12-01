@@ -174,7 +174,7 @@ const browser = await chromium.launch({
 });
 const pages = {};
 async function pageFor(who) {
-	const context = await browser.newContext({ ignoreHTTPSErrors: true });
+	const context = await browser.newContext({ ignoreHTTPSErrors: true, timezoneId: 'America/New_York' });
 	// The console's handle field asks the host for suggestions, which it asks a service on the
 	// public network; none is here.
 	await context.route('**/xrpc/org.atgrp.internal.searchActors?*', (route) =>
@@ -217,7 +217,8 @@ async function through(page, who, done) {
 				await sleep(1000);
 				continue;
 			}
-			const signIn = page.getByRole('banner').getByRole('button', { name: /^sign in$/i });
+			// the approval page has no header, so take the last Sign in button on the page
+			const signIn = page.getByRole('button', { name: /^sign in$/i }).last();
 			if (
 				(await signIn.isVisible().catch(() => false)) &&
 				(await page.getByText(/sign in first/i).count().catch(() => 0))
@@ -269,7 +270,7 @@ async function signInToAtmo(who) {
 /** Signs `who` in at the group host's console, in their own browser. */
 async function consoleSignIn(page, who) {
 	await page.goto(HOST, { waitUntil: 'networkidle' });
-	const button = page.getByRole('banner').getByRole('button', { name: /^sign in$/i });
+	const button = page.getByRole('button', { name: /^sign in$/i }).last();
 	if (!(await button.isVisible().catch(() => false))) return;
 	await hydrated(page);
 	await button.click();
@@ -521,9 +522,16 @@ const ADMIN_SCOPE = 'atproto include:org.atgrp.authManageAdmin include:org.atgrp
 const HILL = { label: 'hillwalkers', name: 'Hill walkers' };
 const DALE = { label: 'dalesupper', name: 'Dale supper club' };
 const at = (g) => `${g.label}.${GROUP_DOMAIN}`;
-const taken = await getJson(
-	`${HOST}/xrpc/org.atgrp.internal.getGroup?${new URLSearchParams({ group: at(HILL) })}`
+// getGroup takes a DID, so resolve the group's handle first
+const hillDid = await getJson(
+	`${HOST}/xrpc/com.atproto.identity.resolveHandle?${new URLSearchParams({ handle: at(HILL) })}`
 );
+const taken =
+	hillDid.status === 200 && hillDid.body?.did
+		? await getJson(
+				`${HOST}/xrpc/org.atgrp.internal.getGroup?${new URLSearchParams({ group: hillDid.body.did })}`
+			)
+		: hillDid;
 if (taken.status === 200) {
 	log(`${at(HILL)} is already at the host: this network is seeded. Nothing done.`);
 	await browser.close();
