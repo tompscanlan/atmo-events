@@ -17,7 +17,9 @@ const mocks = vi.hoisted(() => ({
 	handle: vi.fn(),
 	putMembersOnlyEvent: vi.fn(),
 	refuseMembersOnlyKey: vi.fn(),
-	turnOnMembersOnly: vi.fn()
+	turnOnMembersOnly: vi.fn(),
+	resolveGroup: vi.fn(),
+	saveSettings: vi.fn()
 }));
 // Each command keeps its schema, which SvelteKit checks the input against before the handler runs.
 vi.mock('$app/server', () => ({
@@ -27,12 +29,18 @@ vi.mock('$app/server', () => ({
 }));
 vi.mock('./server/context', () => ({
 	GROUP_NOT_FOUND: 'Group not found',
+	NO_SETTINGS: "Your role in this group doesn't let you change its settings.",
 	requireGroupWriter: mocks.requireGroupWriter,
 	requireLinkedAbilities: mocks.requireLinkedAbilities,
 	requireStoredLink: mocks.requireStoredLink
 }));
 vi.mock('./server/group', () => ({
-	notifyIndex: mocks.notifyIndex
+	notifyIndex: mocks.notifyIndex,
+	resolveGroup: mocks.resolveGroup
+}));
+vi.mock('./server/settings', async (importActual) => ({
+	parseGroupSettings: (await importActual<typeof import('./server/settings')>()).parseGroupSettings,
+	saveGroupSettings: mocks.saveSettings
 }));
 vi.mock('./server/sign-in', () => ({
 	unlinkGroup: mocks.unlinkGroup,
@@ -51,6 +59,7 @@ import {
 	deleteGroupEvent,
 	putGroupEvent,
 	roleDropShown,
+	saveGroupSettings,
 	turnOnMembersOnlyEvents,
 	unlinkGroupSession,
 	uploadGroupBlob
@@ -351,5 +360,100 @@ describe('turning members-only events on', () => {
 					'This group already has a calendar for its members, but its settings let no role post events to it from atmo, so atmo made no second one. An admin can allow it at the group host.'
 			}
 		});
+	});
+});
+
+describe('settings', () => {
+	const form = {
+		name: 'Night Riders',
+		description: '',
+		website: 'https://riders.example',
+		joinPolicy: 'open',
+		public: true
+	};
+	const writer = { did: GROUP, handle: mocks.handle };
+
+	beforeEach(() => {
+		mocks.requireLinkedAbilities.mockResolvedValue({ writer, can: { settings: true } });
+		mocks.resolveGroup.mockResolvedValue({
+			did: GROUP,
+			handle: 'riders.example',
+			pds: 'https://h'
+		});
+	});
+
+	it("saves them as the group, on the caller's own link, keeping the picture unless one is sent", async () => {
+		expect(
+			await saveGroupSettings({ groupDid: GROUP, shownPublic: false, settings: form })
+		).toEqual({ ok: true });
+		expect(mocks.requireLinkedAbilities).toHaveBeenCalledWith(GROUP, ALICE);
+		expect(mocks.saveSettings).toHaveBeenCalledWith(
+			writer,
+			{ did: GROUP, handle: 'riders.example', pds: 'https://h' },
+			{
+				name: 'Night Riders',
+				description: null,
+				website: 'https://riders.example/',
+				joinPolicy: 'open',
+				public: true
+			},
+			false,
+			'keep'
+		);
+	});
+
+	it('passes a new picture on as an image of its type, and null as removing it', async () => {
+		const picture = { bytes: [137, 80, 78, 71], mimeType: 'image/png' };
+		await saveGroupSettings({ groupDid: GROUP, shownPublic: true, settings: form, picture });
+		const sent = mocks.saveSettings.mock.calls[0][4] as Blob;
+		expect(sent.type).toBe('image/png');
+		expect([...new Uint8Array(await sent.arrayBuffer())]).toEqual(picture.bytes);
+		await saveGroupSettings({ groupDid: GROUP, shownPublic: true, settings: form, picture: null });
+		expect(mocks.saveSettings.mock.calls[1][4]).toBe('remove');
+	});
+
+	it("refuses a link whose granted scope can't change them, and writes nothing", async () => {
+		mocks.requireLinkedAbilities.mockResolvedValue({ writer, can: { settings: false } });
+		await expect(
+			saveGroupSettings({ groupDid: GROUP, shownPublic: true, settings: form })
+		).rejects.toMatchObject({
+			status: 403,
+			body: { message: expect.stringContaining('settings') }
+		});
+		expect(mocks.saveSettings).not.toHaveBeenCalled();
+	});
+
+	it('says what is wrong with a form it cannot take, and writes nothing', async () => {
+		await expect(
+			saveGroupSettings({ groupDid: GROUP, shownPublic: true, settings: { ...form, name: ' ' } })
+		).rejects.toMatchObject({ status: 400, body: { message: expect.stringContaining('name') } });
+		expect(mocks.saveSettings).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		[new XrpcError('com.atproto.space.updateSpace', 403, 'NotAuthorized'), 403, 'settings'],
+		[new XrpcError('com.atproto.space.getDelegationToken', 401, 'invalid_token'), 403, 'stopped'],
+		[new XrpcError('com.atproto.space.putRecord', 400, 'InvalidRequest'), 400, 'did not take'],
+		[new Error('fetch failed'), 502, 'could not be reached']
+	])('answers %s with a %i that says why', async (refusal, status, words) => {
+		mocks.saveSettings.mockRejectedValue(refusal);
+		await expect(
+			saveGroupSettings({ groupDid: GROUP, shownPublic: true, settings: form })
+		).rejects.toMatchObject({ status, body: { message: expect.stringContaining(words) } });
+	});
+
+	it('takes only a picture of a type and size the group host takes', () => {
+		const accepts = (picture: unknown) =>
+			v.safeParse((saveGroupSettings as unknown as { schema: v.GenericSchema }).schema, {
+				groupDid: GROUP,
+				shownPublic: true,
+				settings: form,
+				picture
+			}).success;
+		expect(accepts({ bytes: [1], mimeType: 'image/webp' })).toBe(true);
+		expect(accepts({ bytes: [1], mimeType: 'image/gif' })).toBe(false);
+		expect(accepts({ bytes: [1], mimeType: 'image/svg+xml' })).toBe(false);
+		expect(accepts({ bytes: [], mimeType: 'image/png' })).toBe(false);
+		expect(accepts({ bytes: new Array(2_000_001).fill(0), mimeType: 'image/png' })).toBe(false);
 	});
 });

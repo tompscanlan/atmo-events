@@ -3,10 +3,12 @@ import { command, getRequestEvent } from '$app/server';
 import * as v from 'valibot';
 import { callerSession } from '#lib/private-events/server/caller.js';
 import { EVENT_PLACEMENTS } from './event-placement';
+import { GROUP_PICTURE_BYTES, GROUP_PICTURE_TYPES } from './fields';
 import { GROUP_EVENT_COLLECTION } from './ids';
 import { ROLE_REFUSED } from './refusals';
 import {
 	GROUP_NOT_FOUND,
+	NO_SETTINGS,
 	requireGroupWriter,
 	requireLinkedAbilities,
 	requireStoredLink
@@ -19,10 +21,11 @@ import {
 	refuseMembersOnlyKey,
 	turnOnMembersOnly
 } from './server/group-events';
-import { notifyIndex } from './server/group';
+import { notifyIndex, resolveGroup } from './server/group';
+import { parseGroupSettings, saveGroupSettings as saveSettings } from './server/settings';
 import { clearRoleDropNote } from './server/role-note';
 import { notePostRefused, unlinkGroup } from './server/sign-in';
-import { isLinkBroken, isRoleRefused, xrpc, xrpcBlob, XrpcError } from './server/xrpc';
+import { errorKind, isLinkBroken, isRoleRefused, xrpc, xrpcBlob, XrpcError } from './server/xrpc';
 
 const didSchema = v.pipe(v.string(), v.regex(/^did:[a-z]+:[a-zA-Z0-9._:%-]{1,2048}$/));
 const rkeySchema = v.pipe(v.string(), v.regex(/^[a-zA-Z0-9._:~-]{1,512}$/));
@@ -67,6 +70,63 @@ async function stopPublicPosting(groupDid: string, personDid: string): Promise<v
 	if (can?.membersOnly || can?.turnOnMembersOnly) await notePostRefused(groupDid, personDid);
 	else await unlinkGroup(groupDid, personDid);
 }
+
+const settingsSchema = v.object({
+	name: v.string(),
+	description: v.string(),
+	website: v.string(),
+	joinPolicy: v.string(),
+	public: v.boolean()
+});
+
+/** A new picture, as the page sends an image, or null to remove the one the group has. */
+const pictureSchema = v.nullable(
+	v.object({
+		bytes: v.pipe(v.array(v.number()), v.minLength(1), v.maxLength(GROUP_PICTURE_BYTES)),
+		mimeType: v.picklist(GROUP_PICTURE_TYPES)
+	})
+);
+
+/** `shownPublic` is the visibility the form showed, so a change made elsewhere since is kept.
+ *  `picture` left out keeps the group's picture as it is. */
+export const saveGroupSettings = command(
+	v.object({
+		groupDid: didSchema,
+		shownPublic: v.boolean(),
+		settings: settingsSchema,
+		picture: v.optional(pictureSchema)
+	}),
+	async ({ groupDid, shownPublic, settings, picture }) => {
+		const { writer, can } = await requireLinkedAbilities(groupDid, callerDid());
+		if (!can.settings) error(403, NO_SETTINGS);
+		const parsed = parseGroupSettings(settings);
+		if (!parsed) {
+			error(
+				400,
+				'Check the settings: a name is needed, up to 64 characters, and a website starts with https://.'
+			);
+		}
+		const group = (await resolveGroup(groupDid)) ?? { did: groupDid, handle: null };
+		const change =
+			picture === undefined
+				? 'keep'
+				: picture === null
+					? 'remove'
+					: new Blob([new Uint8Array(picture.bytes)], { type: picture.mimeType });
+		try {
+			await saveSettings(writer, group, parsed, shownPublic, change);
+		} catch (e) {
+			if (isRoleRefused(e)) error(403, NO_SETTINGS);
+			if (isLinkBroken(e)) error(403, RELINK);
+			if (e instanceof XrpcError && e.status === 400 && e.error === 'InvalidRequest') {
+				error(400, 'The group host did not take these settings. Check them and try again.');
+			}
+			console.error(`[groups] ${groupDid}: the settings were not saved: ${errorKind(e)}`);
+			error(502, 'The group host could not be reached. Try again shortly.');
+		}
+		return { ok: true };
+	}
+);
 
 export const unlinkGroupSession = command(v.object({ groupDid: didSchema }), async (input) => {
 	const did = await requireStoredLink(input.groupDid, callerDid());

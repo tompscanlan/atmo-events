@@ -267,18 +267,18 @@
 	});
 </script>
 
-<!-- The group's own page at its group host, where its members, roles and settings are managed:
-     on the group host's own site, the origin of the group's PDS, named by its host name, never the
-     group's own address, which may be any website. The host's home page when the group's handle
-     is not known. In a new tab that can't reach back. -->
-{#snippet hostButton(site: { url: string; name: string }, handle: string | null)}
+<!-- The group's own page at its group host, for what atmo leaves there: on the group host's own
+     site, the origin of the group's PDS, named by its host name, never the group's own address,
+     which may be any website. The host's home page when the group's handle is not known. In a new
+     tab that can't reach back. -->
+{#snippet hostLink(site: { url: string; name: string }, handle: string | null)}
 	<!-- eslint-disable svelte/no-navigation-without-resolve -->
-	<Button
+	<a
 		href={handle ? new URL(`g/${encodeURIComponent(handle)}`, site.url).href : site.url}
 		target="_blank"
 		rel="noopener noreferrer"
-		variant="secondary"
-		size="sm">Manage at {site.name} <span aria-hidden="true">&nearr;</span></Button
+		class="text-accent-600 hover:text-accent-700 dark:text-accent-400 dark:hover:text-accent-300 font-medium transition-colors"
+		>Open {site.name} <span aria-hidden="true">&nearr;</span></a
 	><!-- eslint-enable svelte/no-navigation-without-resolve -->
 {/snippet}
 
@@ -699,16 +699,29 @@
 				>
 			</section>
 
-			{#if group.member}
-				<section aria-label="Members" class="space-y-2">
-					{@render sectionHeading('Members')}
+			{#if group.member || linked.can.settings}
+				<!-- What atmo does for the group beside posting, as far as the link reaches; the rest is
+				     at the group host. -->
+				{@const heading = linked.can.settings ? 'Members and settings' : 'Members'}
+				<section aria-label={heading} class="space-y-2">
+					{@render sectionHeading(heading)}
 					<div class="flex flex-wrap items-center gap-3">
-						<Button
-							size="sm"
-							variant="secondary"
-							href={resolve('/(app)/groups/[actor]/members', { actor: group.did })}
-							>Members {#if waitingLabel}<Badge>{waitingLabel}</Badge>{/if}</Button
-						>
+						{#if group.member}
+							<Button
+								size="sm"
+								variant="secondary"
+								href={resolve('/(app)/groups/[actor]/members', { actor: group.did })}
+								>Members {#if waitingLabel}<Badge>{waitingLabel}</Badge>{/if}</Button
+							>
+						{/if}
+						{#if linked.can.settings}
+							<Button
+								size="sm"
+								variant="secondary"
+								href={resolve('/(app)/groups/[actor]/settings', { actor: group.did })}
+								>Settings</Button
+							>
+						{/if}
 					</div>
 					{#if data.manageAgain}
 						<!-- Approved before atmo asked to manage members, by someone whose roles may. -->
@@ -776,15 +789,10 @@
 				</section>
 			{/if}
 
-			<section aria-label="At the group host" class="space-y-2">
-				{@render sectionHeading('At the group host')}
-				<div class="flex flex-wrap items-center gap-3">
-					<p class="text-base-600 dark:text-base-400 text-sm">
-						Name, description, roles, invites and moderation are changed there.
-					</p>
-					{#if group.hostSite}{@render hostButton(group.hostSite, group.handle)}{/if}
-				</div>
-			</section>
+			<p class="text-base-600 dark:text-base-400 text-sm">
+				Invites, rules, moderation and other roles are managed at the group host.
+				{#if group.hostSite}{@render hostLink(group.hostSite, group.handle)}{/if}
+			</p>
 		</div>
 	</Modal>
 {/if}
