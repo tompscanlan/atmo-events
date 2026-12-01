@@ -1,16 +1,45 @@
 import { describe, expect, it } from 'vitest';
 import { membershipDid, membershipRkey } from './ids';
-import { defaultRoles, memberActionsOf, membershipRoles, rolesWithAdmin } from './roster';
+import { defaultRoles, memberActionsOf, membershipRoles, menuRoles, rolesWith } from './roster';
 
 describe('a membership', () => {
-	it('always holds member, keeps roles this site does not change, and makes or unmakes an admin', () => {
-		expect(rolesWithAdmin(['member'], true)).toEqual(['member', 'admin']);
-		expect(rolesWithAdmin(['admin', 'member', 'event-poster'], false)).toEqual([
+	it('always holds member, keeps roles this site does not change, and gives or takes one', () => {
+		expect(rolesWith(['member'], 'admin', true)).toEqual(['member', 'admin']);
+		expect(rolesWith(['admin', 'member', 'event-poster'], 'admin', false)).toEqual([
 			'member',
 			'event-poster'
 		]);
-		expect(rolesWithAdmin(['event-poster'], false)).toEqual(['member', 'event-poster']);
-		expect(rolesWithAdmin(['admin'], true)).toEqual(['member', 'admin']);
+		expect(rolesWith(['event-poster'], 'admin', false)).toEqual(['member', 'event-poster']);
+		expect(rolesWith(['admin'], 'admin', true)).toEqual(['member', 'admin']);
+		expect(rolesWith(['member', 'admin'], 'event-poster', true)).toEqual([
+			'member',
+			'admin',
+			'event-poster'
+		]);
+		// Never without member.
+		expect(rolesWith(['member', 'admin'], 'member', false)).toEqual(['member', 'admin']);
+	});
+
+	it('offers in the Roles menu admin, then Event poster, then the other roles, never member', () => {
+		const roles = [
+			{ id: 'admin', name: 'admin' },
+			{ id: 'member', name: 'member' },
+			{ id: 'steward', name: 'Steward' }
+		];
+		expect(menuRoles(roles, true).map((role) => role.name)).toEqual([
+			'admin',
+			'Event poster',
+			'Steward'
+		]);
+		// Not offered before the group has it to a link that may not make it.
+		expect(menuRoles(roles, false).map((role) => role.id)).toEqual(['admin', 'steward']);
+		// One made at the group host is offered by its own name, whatever the link may make.
+		const made = [...roles, { id: 'event-poster', name: 'Posters' }];
+		expect(menuRoles(made, false).map((role) => role.name)).toEqual([
+			'admin',
+			'Posters',
+			'Steward'
+		]);
 	});
 
 	it('gives on request the roles marked default, as the group host does on an open join', () => {

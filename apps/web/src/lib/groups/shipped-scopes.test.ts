@@ -14,7 +14,8 @@ describe('the permissions this build asks for', () => {
 				'space:community.lexicon.calendar.collection?authority=self&action=read&manage=create',
 				'space:community.lexicon.calendar.collection?authority=self&collection=community.lexicon.calendar.event&action=read&action=create&action=update&action=delete',
 				'space:org.atgrp.members?authority=self&skey=self&action=read',
-				'include:org.atgrp.authManageAdmin'
+				'include:org.atgrp.authManageAdmin',
+				'space:community.lexicon.calendar.collection?authority=self&action=read&manage=update'
 			].join(' ')
 		);
 	});

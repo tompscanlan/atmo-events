@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { page, type Locator } from 'vitest/browser';
+import { page, userEvent, type Locator } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { error } from '@sveltejs/kit';
 import '../../../../../app.css';
@@ -51,6 +51,12 @@ const rosterPage = (manage = ALL, over = {}) => ({
 		{ id: 'member', name: 'member' },
 		{ id: 'event-poster', name: 'Event poster' }
 	],
+	assignable: manage.assign
+		? [
+				{ id: 'admin', name: 'admin' },
+				{ id: 'event-poster', name: 'Event poster' }
+			]
+		: [],
 	yours: ['member', 'admin'],
 	manage,
 	next: null,
@@ -95,7 +101,7 @@ describe("a group's members page", () => {
 			.toHaveBeenCalledWith({ groupDid: GROUP, did: CAROL });
 	});
 
-	it('makes a member an admin, an admin a member, and removes, never for themselves', async () => {
+	it('gives and takes roles from the Roles menu, keeping member, and removes, never for themselves', async () => {
 		mocks.changeRole.mockResolvedValue({ ok: true });
 		mocks.removeFromGroup.mockResolvedValue({ ok: true });
 		render(MembersPage, {
@@ -108,15 +114,25 @@ describe("a group's members page", () => {
 			}) as never
 		});
 		const members = page.getByRole('list', { name: 'Members' });
-		await members.getByRole('button', { name: 'Make admin' }).click();
-		await expect
-			.poll(() => mocks.changeRole)
-			.toHaveBeenCalledWith({ groupDid: GROUP, did: BOB, admin: true });
-		await members.getByRole('button', { name: 'Make member' }).click();
-		await expect
-			.poll(() => mocks.changeRole)
-			.toHaveBeenLastCalledWith({ groupDid: GROUP, did: CAROL, admin: false });
 		// Bob's and Carol's, not Alice's own.
+		expect(members.getByRole('button', { name: 'Roles' }).elements()).toHaveLength(2);
+		await members.getByRole('button', { name: 'Roles' }).first().click();
+		const bobs = page.getByRole('dialog', { name: 'Roles for @bob.example' });
+		await expect.element(bobs.getByRole('checkbox', { name: 'Member (everyone)' })).toBeDisabled();
+		await expect.element(bobs.getByRole('checkbox', { name: 'Member (everyone)' })).toBeChecked();
+		await bobs.getByRole('checkbox', { name: 'Event poster' }).click();
+		await expect
+			.poll(() => mocks.changeRole)
+			.toHaveBeenCalledWith({ groupDid: GROUP, did: BOB, role: 'event-poster', holds: true });
+		await userEvent.keyboard('{Escape}');
+		await members.getByRole('button', { name: 'Roles' }).last().click();
+		const carols = page.getByRole('dialog', { name: 'Roles for @carol.example' });
+		await expect.element(carols.getByRole('checkbox', { name: 'admin' })).toBeChecked();
+		await carols.getByRole('checkbox', { name: 'admin' }).click();
+		await expect
+			.poll(() => mocks.changeRole)
+			.toHaveBeenLastCalledWith({ groupDid: GROUP, did: CAROL, role: 'admin', holds: false });
+		await userEvent.keyboard('{Escape}');
 		expect(members.getByRole('button', { name: 'Remove' }).elements()).toHaveLength(2);
 		await members.getByRole('button', { name: 'Remove' }).first().click();
 		await expect

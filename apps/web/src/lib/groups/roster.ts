@@ -2,7 +2,15 @@
 // group's repo, keyed by the member's DID and holding `{roles, createdAt}`, and the group's
 // `org.atgrp.role` records, keyed by role ID. Values and pure functions only, so the members page
 // can import them.
-import { ADMIN_ROLE, GROUP_MEMBERSHIP_COLLECTION, MEMBER_ROLE, MEMBERS_SPACE_TYPE } from './ids';
+import {
+	ADMIN_ROLE,
+	EVENT_POSTER_ROLE,
+	GROUP_EVENT_COLLECTION,
+	GROUP_MEMBERSHIP_COLLECTION,
+	GROUP_ROLE_COLLECTION,
+	MEMBER_ROLE,
+	MEMBERS_SPACE_TYPE
+} from './ids';
 
 export interface RosterRole {
 	id: string;
@@ -42,11 +50,33 @@ export function isAdmin(roles: readonly string[]): boolean {
 	return roles.includes(ADMIN_ROLE);
 }
 
-/** The roles after making a member an admin, or an admin a member again: `member` always, as the
- *  group host requires, and every other role kept as it was. */
-export function rolesWithAdmin(roles: readonly string[], admin: boolean): string[] {
-	const others = roles.filter((role) => role !== MEMBER_ROLE && role !== ADMIN_ROLE);
-	return [MEMBER_ROLE, ...(admin ? [ADMIN_ROLE] : []), ...others];
+/** The roles after giving a member `role`, or taking it from them: `member` first and always, as
+ *  the group host requires, and every other role kept as it was. */
+export function rolesWith(roles: readonly string[], role: string, holds: boolean): string[] {
+	const others = roles.filter((held) => held !== MEMBER_ROLE && held !== role);
+	return [MEMBER_ROLE, ...others, ...(holds && role !== MEMBER_ROLE ? [role] : [])];
+}
+
+/** The role record atmo makes for "Event poster": it lets its holders post, edit and delete the
+ *  group's public events as the group, as the host's `repo:` permission reads; posting members-only
+ *  events takes a grant in the calendar's own policy too. */
+export const EVENT_POSTER_RECORD = {
+	$type: GROUP_ROLE_COLLECTION,
+	displayName: 'Event poster',
+	permissions: [`repo:${GROUP_EVENT_COLLECTION}`]
+};
+
+/** The roles the Roles menu gives and takes, `member` aside, which everyone holds: admin, then
+ *  Event poster, offered before the group has it when atmo may make it, then the group's others. */
+export function menuRoles(roles: readonly RosterRole[], makePoster: boolean): RosterRole[] {
+	const find = (id: string) => roles.find((role) => role.id === id);
+	const poster =
+		find(EVENT_POSTER_ROLE) ??
+		(makePoster ? { id: EVENT_POSTER_ROLE, name: EVENT_POSTER_RECORD.displayName } : null);
+	const others = roles.filter(
+		(role) => ![MEMBER_ROLE, ADMIN_ROLE, EVENT_POSTER_ROLE].includes(role.id)
+	);
+	return [find(ADMIN_ROLE), poster, ...others].filter((role): role is RosterRole => Boolean(role));
 }
 
 /** A membership as the spec has it: no `member` field, since its key names the member. */

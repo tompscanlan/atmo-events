@@ -4,6 +4,7 @@ import {
 	managesAny,
 	memberActionsOf,
 	MEMBERS_ONLY,
+	menuRoles,
 	type JoinRequestView
 } from '#lib/groups/roster.js';
 import { GROUP_UNCHECKED, groupView, requireGroupWriter } from '#lib/groups/server/context.js';
@@ -92,12 +93,18 @@ export async function load({ params, locals, url, setHeaders }) {
 	const unconfirmed = manage.admit
 		? roster.entries.filter((entry) => entry.confirmed !== true)
 		: [];
+	// What the Roles menu gives and takes: "Event poster" before the group has it only for a link that
+	// may make it and let it post members-only events.
+	const assignable = manage.assign
+		? menuRoles(roster.roles, Boolean(can?.makeRole && can.calendarPolicy))
+		: [];
 	return {
 		...base,
 		state: 'roster' as const,
 		listed,
 		unconfirmed,
 		roles: roster.roles,
+		assignable,
 		yours: roster.yours,
 		manage,
 		/** The group host's cursor for the next page of members, and whether this is a later one. */

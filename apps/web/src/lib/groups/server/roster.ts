@@ -32,7 +32,7 @@ import {
 	membershipRecord,
 	membershipRoles,
 	roleOf,
-	rolesWithAdmin,
+	rolesWith,
 	type JoinRequestView,
 	type RosterEntry,
 	type RosterRole
@@ -286,7 +286,9 @@ export type RosterRefusal =
 	/** A create the host refused, with their membership there when read after: they are in already. */
 	| 'already-member'
 	/** Their membership is not there to change. */
-	| 'not-member';
+	| 'not-member'
+	/** The calendar for members-only events could not be checked, before giving "Event poster". */
+	| 'calendar-unchecked';
 
 export class RosterRefused extends Error {
 	constructor(readonly reason: RosterRefusal) {
@@ -434,16 +436,19 @@ async function membershipAsGroup(
 	return found?.value ?? null;
 }
 
-/** Rewritten in place, keeping its date and every role this site does not change. The membership
- *  is read as the group, so the admin's own sign-in plays no part, and read here, just before the
- *  write, never taken from the page. The group host's `putRecord` in a space takes no
+/** Gives a member `role`, or takes it from them, rewriting their membership in place and keeping
+ *  its date and every other role. `member` is never taken: the group host requires it. The
+ *  membership is read as the group, so the admin's own sign-in plays no part, and read here, just
+ *  before the write, never taken from the page. The group host's `putRecord` in a space takes no
  *  `swapRecord`, so a narrow race remains: a change another admin makes between this read and the
  *  write is overwritten. */
-export async function setMemberAdmin(
+export async function setMemberRole(
 	writer: GroupWriter,
 	memberDid: string,
-	makeAdmin: boolean
+	role: string,
+	holds: boolean
 ): Promise<void> {
+	if (role === MEMBER_ROLE) throw new RosterRefused('member-role');
 	const where = membershipAt(writer, memberDid);
 	const found = await membershipAsGroup(writer, memberDid);
 	const roles = found ? membershipRoles(found) : null;
@@ -452,7 +457,7 @@ export async function setMemberAdmin(
 		typeof found.createdAt === 'string' ? found.createdAt : new Date().toISOString();
 	try {
 		await xrpc(writer.handle, 'com.atproto.space.putRecord', {
-			body: { ...where, record: membershipRecord(rolesWithAdmin(roles, makeAdmin), createdAt) }
+			body: { ...where, record: membershipRecord(rolesWith(roles, role, holds), createdAt) }
 		});
 	} catch (e) {
 		const refused = refusal(e);

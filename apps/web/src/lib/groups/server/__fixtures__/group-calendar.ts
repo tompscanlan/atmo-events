@@ -165,6 +165,23 @@ export function fakeCalendar() {
 						});
 					return Response.json({ space: uri });
 				}
+				case 'com.atproto.space.updateSpace': {
+					const space = spaceAt(body.space);
+					if (!space) return fail(400, 'SpaceNotFound');
+					if (!scopeHolds(state.groupScope, String(body.space), { manage: 'update' }))
+						return fail(403, 'ScopeMissing');
+					if (body.space === CALENDAR) state.policy = body.policy as Body;
+					else space.policy = body.policy as Body;
+					return Response.json({});
+				}
+				case 'com.atproto.space.createRecord': {
+					// Only a role, in the members space; a second by one key is refused.
+					if (body.space !== MEMBERS || body.collection !== ROLE)
+						return fail(400, 'InvalidRequest');
+					if (state.roles.has(rkey)) return fail(400, 'InvalidRequest');
+					state.roles.set(rkey, body.record as Body);
+					return Response.json({ uri: `${MEMBERS}/${GROUP}/${ROLE}/${rkey}`, cid: 'cid' });
+				}
 				case 'com.atproto.space.putRecord': {
 					const space = spaceAt(body.space);
 					if (!space) return fail(400, 'InvalidRequest');
