@@ -56,7 +56,7 @@ const view = (over: Record<string, unknown> = {}) => ({
 	askAccess: false,
 	...over
 });
-const linked = (can: typeof ALL) => ({
+const linked = (can: Partial<typeof ALL & { makeRole: boolean; calendarPolicy: boolean }>) => ({
 	meta: { profile: null, public: true },
 	listed: true,
 	can: { post: true, membersOnly: false, turnOnMembersOnly: false, ...can }
@@ -95,6 +95,20 @@ beforeEach(() => {
 });
 
 describe("a group's members page", () => {
+	it('offers in the Roles menu Event poster before the group has it only to a link that may make it and let it post members-only events', async () => {
+		const offered = async (can: Parameters<typeof linked>[0]) => {
+			mocks.groupView.mockResolvedValue(view({ linked: linked(can) }));
+			const page = await load(request());
+			return page.state === 'roster' ? page.assignable.map((role) => role.id) : null;
+		};
+		expect(await offered({ ...ALL, makeRole: true, calendarPolicy: true })).toEqual([
+			'admin',
+			'event-poster'
+		]);
+		expect(await offered({ ...ALL, makeRole: true })).toEqual(['admin']);
+		// Nothing to give without changing roles.
+		expect(await offered({ ...NONE, makeRole: true, calendarPolicy: true })).toEqual([]);
+	});
 	it('shows a member who only posts the confirmed members, read at the group’s checked host, and nothing to manage', async () => {
 		mocks.groupView.mockResolvedValue(view({ linked: linked(NONE) }));
 		mocks.readRoster.mockResolvedValue(roster(['member', 'event-poster']));

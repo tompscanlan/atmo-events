@@ -25,7 +25,7 @@ import {
 	readRoster,
 	removeMember,
 	RosterRefused,
-	setMemberAdmin
+	setMemberRole
 } from './roster';
 import { XrpcError } from './xrpc';
 
@@ -321,14 +321,14 @@ describe('approving, as the group', () => {
 	});
 });
 
-describe('making an admin, or a member again, as the group', () => {
+describe('giving a member a role, or taking it, as the group', () => {
 	beforeEach(() => {
 		heldMembership({ roles: ['member', 'event-poster'], createdAt: '2026-11-01T00:00:00Z' });
 	});
 
 	it('rewrites the membership read as the group, keeping its date and other roles', async () => {
 		const g = writer();
-		await setMemberAdmin(g, BOB, true);
+		await setMemberRole(g, BOB, 'admin', true);
 		// Read through the link's own credential at its host, not the admin's own sign-in.
 		expect(mocks.fetchWithCredential).toHaveBeenCalledWith(expect.anything(), HOSTS, {
 			host: 'https://host.example',
@@ -339,26 +339,36 @@ describe('making an admin, or a member again, as the group', () => {
 		expect(g.handle).toHaveBeenCalledWith('/xrpc/com.atproto.space.putRecord', expect.anything());
 		expect(body(g.handle).record).toEqual({
 			$type: 'org.atgrp.membership',
-			roles: ['member', 'admin', 'event-poster'],
+			roles: ['member', 'event-poster', 'admin'],
 			createdAt: '2026-11-01T00:00:00Z'
 		});
 
 		heldMembership({ roles: ['admin', 'event-poster'], createdAt: '2026-11-01T00:00:00Z' });
-		await setMemberAdmin(g, BOB, false);
+		await setMemberRole(g, BOB, 'admin', false);
 		expect(body(g.handle, 1).record.roles).toEqual(['member', 'event-poster']);
 	});
 
 	it('says they are no longer a member when they are gone, or went between the read and the write', async () => {
 		heldMembership(null);
 		const g = writer();
-		await expect(setMemberAdmin(g, BOB, true)).rejects.toEqual(new RosterRefused('not-member'));
+		await expect(setMemberRole(g, BOB, 'admin', true)).rejects.toEqual(
+			new RosterRefused('not-member')
+		);
 		expect(g.handle).not.toHaveBeenCalled();
 
 		heldMembership({ roles: ['member'], createdAt: '2026-11-01T00:00:00Z' });
 		// The host takes a put where there is no membership as a create, for a request.
-		await expect(setMemberAdmin(writer(refusal('JoinRequestNotFound')), BOB, true)).rejects.toEqual(
-			new RosterRefused('not-member')
+		await expect(
+			setMemberRole(writer(refusal('JoinRequestNotFound')), BOB, 'admin', true)
+		).rejects.toEqual(new RosterRefused('not-member'));
+	});
+
+	it('never takes member, and writes nothing for it', async () => {
+		const g = writer();
+		await expect(setMemberRole(g, BOB, 'member', false)).rejects.toEqual(
+			new RosterRefused('member-role')
 		);
+		expect(g.handle).not.toHaveBeenCalled();
 	});
 
 	it.each([
@@ -367,7 +377,7 @@ describe('making an admin, or a member again, as the group', () => {
 		['ScopeNotHeld', 'scope-not-held'],
 		['MemberRole', 'member-role']
 	])('names the host’s %s', async (error, reason) => {
-		await expect(setMemberAdmin(writer(refusal(error)), BOB, false)).rejects.toEqual(
+		await expect(setMemberRole(writer(refusal(error)), BOB, 'admin', false)).rejects.toEqual(
 			new RosterRefused(reason as never)
 		);
 	});

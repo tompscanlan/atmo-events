@@ -28,6 +28,9 @@ export const GROUP_ROLE_COLLECTION = 'org.atgrp.role';
 export const MEMBER_ROLE = 'member';
 /** The role a new group gives its founder, with every permission. */
 export const ADMIN_ROLE = 'admin';
+/** The role atmo makes the first time an admin gives it: it posts the group's events, public and
+ *  members-only. */
+export const EVENT_POSTER_ROLE = 'event-poster';
 /** In the member's own repo in the members space: `{createdAt}`, their side of the membership. */
 export const GROUP_CONFIRMATION_COLLECTION = 'org.atgrp.confirmation';
 export const GROUP_CONFIRMATION_RKEY = 'self';

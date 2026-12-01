@@ -1,12 +1,13 @@
 // A person's own membership: join, ask to join, cancel the request, leave. Each goes to the group's
 // own host as the person (./server/host.ts). And an admin's acts on the members page: approve or
-// deny a request, make a member an admin or a member again, and remove one, each as the group
+// deny a request, give a member a role or take it, and remove one, each as the group
 // through the session they approved, at the host it was approved at (./server/roster.ts).
 import { error } from '@sveltejs/kit';
 import { command, getRequestEvent } from '$app/server';
 import * as v from 'valibot';
 import { callerSession, type CallerSession } from '#lib/private-events/server/caller.js';
 import { JOIN_MESSAGE_MAX } from './fields';
+import { EVENT_POSTER_ROLE } from './ids';
 import {
 	confirmMembership,
 	forgetCancelledRequest,
@@ -15,6 +16,7 @@ import {
 	writeConfirmation
 } from './server/confirmation';
 import { GROUP_NOT_FOUND, requireGroupWriter, type GroupWriter } from './server/context';
+import { readyEventPoster } from './server/event-poster';
 import { requireGroupsEnabled } from './server/enabled';
 import { resolveGroup } from './server/group';
 import {
@@ -33,7 +35,7 @@ import {
 	denyJoinRequest,
 	removeMember,
 	RosterRefused,
-	setMemberAdmin,
+	setMemberRole,
 	type RosterRefusal
 } from './server/roster';
 import { errorKind, isLinkBroken, isRoleRefused, XrpcError } from './server/xrpc';
@@ -208,7 +210,11 @@ const ROSTER_REFUSED: Record<RosterRefusal, [400 | 403 | 409, string]> = {
 		'They are no longer asking to join: they withdrew, or someone else decided already.'
 	],
 	'already-member': [409, 'They are a member already.'],
-	'not-member': [409, 'They are no longer a member.']
+	'not-member': [409, 'They are no longer a member.'],
+	'calendar-unchecked': [
+		409,
+		"The group's calendar couldn't be checked, so nothing changed. Try again shortly."
+	]
 };
 
 const NO_ROLE = 'Your role in this group no longer allows that.';
@@ -251,12 +257,19 @@ export const denyRequest = command(memberSchema, async ({ groupDid, did }) => {
 	return asGroup(groupDid, () => denyJoinRequest(writer, did));
 });
 
-/** Makes a member an admin, or an admin a member again; any other role they hold stays. */
+/** A role's ID, as the group host takes one: label syntax, and a record key. */
+const roleSchema = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
+
+/** Gives a member a role, or takes it from them; any other role they hold stays. "Event poster" is
+ *  made first, the first time it is given, and let post members-only events. */
 export const changeRole = command(
-	v.object({ groupDid: didSchema, did: didSchema, admin: v.boolean() }),
-	async ({ groupDid, did, admin: makeAdmin }) => {
+	v.object({ groupDid: didSchema, did: didSchema, role: roleSchema, holds: v.boolean() }),
+	async ({ groupDid, did, role, holds }) => {
 		const writer = await linked(groupDid);
-		return asGroup(groupDid, () => setMemberAdmin(writer, did, makeAdmin));
+		return asGroup(groupDid, async () => {
+			if (role === EVENT_POSTER_ROLE && holds) await readyEventPoster(writer);
+			await setMemberRole(writer, did, role, holds);
+		});
 	}
 );
 

@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Avatar, Badge, Button } from '@atmo-dev/kit';
+	import { Avatar, Badge, Button, Checkbox, Icon, Popover } from '@atmo-dev/kit';
+	import { ChevronDown } from '@sketchyicons/svelte';
 	import { isHttpError } from '@sveltejs/kit';
 	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -67,20 +68,43 @@
 			{/if}
 		</span>
 		{#if data.state === 'roster' && entry.did !== data.you}
-			{#if data.manage.assign}
-				<Button
-					size="sm"
-					variant="secondary"
-					disabled={busy}
-					onclick={() =>
-						act(() =>
-							changeRole({
-								groupDid: data.group.did,
-								did: entry.did,
-								admin: !isAdmin(entry.roles)
-							})
-						)}>{isAdmin(entry.roles) ? 'Make member' : 'Make admin'}</Button
-				>
+			{#if data.manage.assign && data.assignable.length > 0}
+				<!-- Each role given or taken on its own; member stays, as everyone in a group holds it. -->
+				<Popover aria-label="Roles for {label(entry)}" side="bottom" align="end" class="w-60">
+					{#snippet trigger({ props })}
+						<Button {...props} size="sm" variant="secondary"
+							>Roles <Icon img={ChevronDown} size={14} /></Button
+						>
+					{/snippet}
+					<div class="flex flex-col gap-2 text-sm">
+						<label class="text-base-600 dark:text-base-400 flex items-center gap-2">
+							<Checkbox checked disabled />
+							Member (everyone)
+						</label>
+						{#each data.assignable as role (role.id)}
+							{@const holds = entry.roles.includes(role.id)}
+							<label class="flex items-center gap-2">
+								<Checkbox
+									checked={holds}
+									disabled={busy}
+									onchange={(event) => {
+										// It shows what they hold until the page reads it again.
+										event.currentTarget.checked = holds;
+										act(() =>
+											changeRole({
+												groupDid: data.group.did,
+												did: entry.did,
+												role: role.id,
+												holds: !holds
+											})
+										);
+									}}
+								/>
+								{role.name}
+							</label>
+						{/each}
+					</div>
+				</Popover>
 			{/if}
 			{#if data.manage.remove}
 				<Button

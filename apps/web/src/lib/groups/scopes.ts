@@ -11,6 +11,7 @@ import {
 	GROUP_CONFIRMATION_COLLECTION,
 	GROUP_EVENT_COLLECTION,
 	GROUP_MEMBERSHIP_COLLECTION,
+	GROUP_ROLE_COLLECTION,
 	MEMBERS_SPACE_TYPE,
 	META_SPACE_TYPE,
 	SPACE_SKEY
@@ -321,6 +322,12 @@ export const MEMBERS_ONLY_SCOPES: readonly string[] = [
 	GROUP_SPACE_INDEX_SCOPE
 ];
 
+/** Changing the policy of the group's calendar space, as the group, so a role atmo makes may post
+ *  members-only events there. Its own scope beside making it: the host keeps a scope only when the
+ *  person's roles allow all of it, and only a member whose roles may configure the space may change
+ *  its policy. */
+export const GROUP_CALENDAR_POLICY_SCOPE = `${CALENDAR_ANY_KEY}&action=read&manage=update`;
+
 /** The calendar-space grants in a granted scope, for the group's calendar spaces: at any key, or
  *  at one key, since the calendar used may be one another app made under a key of its own and a
  *  host may hand the keyless scope asked for back named to it. A grant for a key other than the
@@ -373,9 +380,13 @@ export const DENY_JOIN_REQUEST_NSID = 'org.atgrp.denyJoinRequest';
  *  also grants what nothing here uses: the group's rules, invites, moderation and labels. */
 export const GROUP_MANAGE_SET_SCOPE = 'include:org.atgrp.authManageAdmin';
 
-/** The members-space grants in a granted scope for memberships in the group's own members space,
+/** The members-space grants in a granted scope for `collection` in the group's own members space,
  *  each as the actions it allows. */
-function membershipGrants(scope: string, groupDid: string): (readonly string[])[] {
+function membersSpaceGrants(
+	scope: string,
+	groupDid: string,
+	collection: string
+): (readonly string[])[] {
 	return scope
 		.split(' ')
 		.filter((token) => token.startsWith(`space:${MEMBERS_SPACE_TYPE}?`))
@@ -388,9 +399,7 @@ function membershipGrants(scope: string, groupDid: string): (readonly string[])[
 				[groupDid, 'self', '*'].includes(authority) &&
 				['self', '*'].includes(skey) &&
 				!params.has('manage') &&
-				(collections.length === 0 ||
-					collections.includes('*') ||
-					collections.includes(GROUP_MEMBERSHIP_COLLECTION))
+				(collections.length === 0 || collections.includes('*') || collections.includes(collection))
 			);
 		})
 		.map(actionsOf);
@@ -399,7 +408,7 @@ function membershipGrants(scope: string, groupDid: string): (readonly string[])[
 /** What the members page may do as the group, by the scope the host granted: admit or deny those
  *  asking to join, change a member's roles, and remove one. */
 export function grantsRoster(scope: string, groupDid: string): MemberActions {
-	const grants = membershipGrants(scope, groupDid);
+	const grants = membersSpaceGrants(scope, groupDid, GROUP_MEMBERSHIP_COLLECTION);
 	const writes = (action: string) => grants.some((actions) => actions.includes(action));
 	return {
 		admit:
@@ -411,8 +420,26 @@ export function grantsRoster(scope: string, groupDid: string): MemberActions {
 	};
 }
 
+export interface RoleAbilities {
+	/** Make a role, as atmo makes "Event poster" the first time an admin gives it. */
+	makeRole: boolean;
+	/** Change the policy of the group's calendar, so a role atmo makes posts members-only events. */
+	calendarPolicy: boolean;
+}
+
+export function grantsRoles(scope: string, groupDid: string): RoleAbilities {
+	return {
+		makeRole: membersSpaceGrants(scope, groupDid, GROUP_ROLE_COLLECTION).some((actions) =>
+			actions.includes('create')
+		),
+		calendarPolicy: calendarGrants(scope, groupDid).some((grant) =>
+			grant.getAll('manage').includes('update')
+		)
+	};
+}
+
 /** What the page offers someone who linked the group. */
-export interface GroupAbilities extends MembersOnlyAbilities, MemberActions {
+export interface GroupAbilities extends MembersOnlyAbilities, MemberActions, RoleAbilities {
 	/** Post, edit and delete the group's public events. */
 	post: boolean;
 	/** Change its name, description, website, picture, who may join and whether it is public. */
@@ -424,7 +451,8 @@ export function groupAbilities(scope: string, groupDid: string): GroupAbilities 
 		post: grantsRepoWrites(scope, GROUP_EVENT_COLLECTION),
 		settings: grantsSettings(scope, groupDid),
 		...grantsMembersOnly(scope, groupDid),
-		...grantsRoster(scope, groupDid)
+		...grantsRoster(scope, groupDid),
+		...grantsRoles(scope, groupDid)
 	};
 }
 
