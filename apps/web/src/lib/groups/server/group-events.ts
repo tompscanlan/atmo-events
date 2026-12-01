@@ -8,10 +8,7 @@
 // role whose own record lets it post the group's public events.
 import * as v from '@atcute/lexicons/validations';
 import {
-	exchangeSpaceCredential,
-	fetchWithCredential,
 	isSpaceAccessDenied,
-	type SpaceCredential,
 	type SpaceHolder,
 	type SpaceHosts
 } from '#lib/spaces/server/space-credential.js';
@@ -31,9 +28,9 @@ import {
 	ADMIN_ROLE,
 	GROUP_EVENT_COLLECTION,
 	GROUP_POLICY_TYPE,
+	GROUP_ROLE_COLLECTION,
 	GROUP_SPACE_INDEX_COLLECTION,
 	MEMBER_ROLE,
-	membersSpaceUri,
 	SPACE_POLICY_COLLECTION,
 	SPACE_POLICY_RKEY,
 	SPACE_SKEY
@@ -47,16 +44,8 @@ import {
 import { readCalendarPrivacy, type CalendarPrivacy } from './calendar-read';
 import type { GroupWriter } from './context';
 import { readRolesAsPerson } from './person';
-import {
-	answerError,
-	errorKind,
-	isLinkBroken,
-	isRecordNotFound,
-	isRoleRefused,
-	readXrpc,
-	xrpc,
-	XrpcError
-} from './xrpc';
+import { membersSpace, type ListedRecord } from './roster';
+import { errorKind, isLinkBroken, isRecordNotFound, isRoleRefused, xrpc, XrpcError } from './xrpc';
 import { grantsRepoWrites } from '../scopes';
 
 /** Writing the group's events in its calendar space, as the group. */
@@ -263,13 +252,11 @@ async function checkSpace(
 	return defaults.length > 0 ? checkedPolicy(writer.did, space, found.policy, defaults) : checked;
 }
 
-const ROLE_COLLECTION = 'org.atgrp.role';
-
 /** The group's role records, read as the group from its members space; none when the link may not
  *  read them, or they could not be read. */
 async function roleRecords(writer: GroupWriter, hosts: SpaceHosts): Promise<ListedRecord[]> {
 	try {
-		return await membersSpace(writer, writer.did, hosts).list(ROLE_COLLECTION);
+		return await membersSpace(writer, writer.did, hosts).list(GROUP_ROLE_COLLECTION);
 	} catch (e) {
 		console.info(`[groups] the group's roles unread for its calendar: ${errorKind(e)}`);
 		return [];
@@ -335,79 +322,6 @@ export async function membersOnlyOnApproval(
 	const checked = published && checkedPolicy(groupDid, space, published.value.policy);
 	if (!checked || checked.state !== 'ready' || !roles) return null;
 	return roles.some((role) => checked.posters.includes(role)) ? 'ready' : 'no-role';
-}
-
-const LIST_RECORDS = 'com.atproto.space.listRecords';
-const LIST_LIMIT = 100;
-const MAX_LIST_PAGES = 10;
-
-interface ListedRecord {
-	rkey: string;
-	value: Record<string, unknown>;
-}
-
-/** The group's members space, read with one credential bought with `holder`'s own access. */
-function membersSpace(holder: SpaceHolder, groupDid: string, hosts: SpaceHosts) {
-	const space = membersSpaceUri(groupDid);
-	let credential: Promise<SpaceCredential> | undefined;
-	const ask = async (
-		host: string,
-		audience: string,
-		nsid: string,
-		query: Record<string, string>
-	) => {
-		credential ??= hosts
-			.repoHost(groupDid)
-			.then((authorityHost) => exchangeSpaceCredential(holder, space, authorityHost));
-		return readXrpc(
-			await fetchWithCredential(await credential, hosts, { host, audience, nsid, query })
-		);
-	};
-
-	/** One page of `collection`'s records in the group's repo there, and the cursor for the next,
-	 *  null on the last; or a throw. Not authenticated: `listRecords` carries no MAC, so nothing
-	 *  here shows the values are the group's, as a record read with `getRecord` is shown. */
-	const page = async (
-		collection: string,
-		cursor: string | null,
-		limit = LIST_LIMIT
-	): Promise<{ records: ListedRecord[]; cursor: string | null }> => {
-		const answer = await ask(await hosts.repoHost(groupDid), groupDid, LIST_RECORDS, {
-			space,
-			repo: groupDid,
-			collection,
-			limit: String(limit),
-			...(cursor ? { cursor } : {})
-		});
-		if (!answer.ok) throw answerError(LIST_RECORDS, answer);
-		const listed = Array.isArray(answer.data.records) ? answer.data.records : [];
-		const records: ListedRecord[] = [];
-		for (const entry of listed) {
-			const { collection: of, rkey, value } = (entry ?? {}) as Record<string, unknown>;
-			// A host that ignored the filter must not turn other records into these.
-			if (of !== collection || typeof rkey !== 'string') continue;
-			const record = value && typeof value === 'object' ? value : {};
-			records.push({ rkey, value: record as Record<string, unknown> });
-		}
-		// The group host answers `cursor: null` on the last page.
-		const next = typeof answer.data.cursor === 'string' && answer.data.cursor;
-		return { records, cursor: next && next !== cursor && listed.length > 0 ? next : null };
-	};
-
-	return {
-		/** Every record of `collection` in the group's repo there, or a throw. */
-		async list(collection: string): Promise<ListedRecord[]> {
-			const records: ListedRecord[] = [];
-			let cursor: string | null = null;
-			for (let at = 0; at < MAX_LIST_PAGES; at++) {
-				const listed = await page(collection, cursor);
-				records.push(...listed.records);
-				if (!listed.cursor) return records;
-				cursor = listed.cursor;
-			}
-			throw new Error(`${LIST_RECORDS} went past ${MAX_LIST_PAGES} pages`);
-		}
-	};
 }
 
 /** How many of the group's calendar spaces turning members-only events on looks at, at most. */

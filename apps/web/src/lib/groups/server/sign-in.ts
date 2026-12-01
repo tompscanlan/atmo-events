@@ -25,7 +25,9 @@ import { timeLimitedNetwork } from '#lib/spaces/server/other-servers.js';
 import {
 	groupAbilities,
 	GROUP_CALENDAR_SET_SCOPE,
+	GROUP_MANAGE_SET_SCOPE,
 	GROUP_META_READ_SCOPE,
+	linkIsUseful,
 	MEMBERS_ONLY_SCOPES
 } from '../scopes';
 import { groupsEnabled } from './enabled';
@@ -68,13 +70,16 @@ const STATE_TTL_SECONDS = 600;
  *  roles grant no writes; image uploads only beside a write it keeps; and each of members-only
  *  events' scopes whole, each its own. Every scope for one space names the same key, since the
  *  host's approval page cannot show one space as two rows. Turning members-only events on reads
- *  the group's index of its spaces, in the members space. */
+ *  the group's index of its spaces, in the members space. Of the spec's admin set, the members page
+ *  gets the parts the member's roles allow, and someone whose roles manage nothing approves the
+ *  same page without them. */
 export const GROUP_SESSION_SCOPE = [
 	'atproto',
 	GROUP_META_READ_SCOPE,
 	GROUP_CALENDAR_SET_SCOPE,
 	scope.blob({ accept: ['image/*'] }),
-	...MEMBERS_ONLY_SCOPES
+	...MEMBERS_ONLY_SCOPES,
+	GROUP_MANAGE_SET_SCOPE
 ].join(' ');
 
 /** A loopback client cannot have a second client_id. One client serves every group host: it finds
@@ -215,8 +220,8 @@ export function groupClientMetadata() {
 
 /** Where the person goes once the host has approved, besides the group's page: a fixed set, named
  *  in the sign-in state this site keeps, never an address from the request. `post`: the form for a
- *  new event as the group. */
-export const LINK_DESTINATIONS = ['post'] as const;
+ *  new event as the group. `members`: the group's members page. */
+export const LINK_DESTINATIONS = ['post', 'members'] as const;
 export type LinkDestination = (typeof LINK_DESTINATIONS)[number];
 
 export function linkDestination(value: unknown): LinkDestination | undefined {
@@ -268,12 +273,13 @@ export type GroupLinkResult =
 			 *  the group, public or members-only, as the form for a new one asks. */
 			then?: LinkDestination;
 			canPost?: boolean;
-			/** The approval lets atmo neither post events as the group nor turn members-only events
-			 *  on, so it was revoked and never stored, and the person has no link to the group. */
+			/** The approval lets atmo neither post events as the group, turn members-only events on
+			 *  nor manage its members, so it was revoked and never stored, and the person has no link
+			 *  to the group. */
 			dropped?: boolean;
-			/** The approval lets atmo neither post events as the group nor turn members-only events
-			 *  on, so it was revoked, and the link the person already had to the group is kept as it
-			 *  was. */
+			/** The approval lets atmo neither post events as the group, turn members-only events on
+			 *  nor manage its members, so it was revoked, and the link the person already had to the
+			 *  group is kept as it was. */
 			kept?: boolean;
 	  }
 	| {
@@ -378,11 +384,11 @@ export async function finishGroupLink(
 	);
 	const can = scope === null ? null : groupAbilities(scope, link.groupDid);
 	const canPost = can !== null && (can.post || can.membersOnly);
-	// A link that can neither post nor turn members-only events on (or can't be told to) is of no
-	// use, and would stay approved for less once an admin lets the person's role post: they approve
-	// afresh instead. Only the new grant is revoked; a link the person already has stays as it is,
-	// since it may still post.
-	if (!can || (!canPost && !can.turnOnMembersOnly)) {
+	// A link that can neither post, turn members-only events on nor manage members (or can't be
+	// told to) is of no use, and would stay approved for less once an admin lets the person's role
+	// post: they approve afresh instead. Only the new grant is revoked; a link the person already
+	// has stays as it is, since it may still post.
+	if (!can || !linkIsUseful(can)) {
 		await revokeApproval(client, link.groupDid);
 		// A link that can't be read is taken as none: the page then says what to do next.
 		const kept = await hasGroupSession(link.groupDid, link.by).catch((e) => {

@@ -8,12 +8,14 @@
 import {
 	GROUP_CONFIRMATION_COLLECTION,
 	GROUP_EVENT_COLLECTION,
+	GROUP_MEMBERSHIP_COLLECTION,
 	MEMBERS_SPACE_TYPE,
 	META_SPACE_TYPE,
 	SPACE_SKEY
 } from './ids.ts';
 import { GUEST_SCOPE, GUEST_SCOPES, holdsGuestGrant } from '#lib/private-events/scopes.js';
 import { CALENDAR_SPACE_TYPE } from './calendar';
+import { managesAny, type MemberActions } from './roster';
 
 /** The spec's methods for a person's own membership, each by their service auth for the host. */
 export const REQUEST_JOIN_NSID = 'org.atgrp.requestJoin';
@@ -318,8 +320,57 @@ export function grantsMembersOnly(scope: string, groupDid: string): MembersOnlyA
 	};
 }
 
+/** The spec's methods a group session calls for its join requests. */
+export const LIST_JOIN_REQUESTS_NSID = 'org.atgrp.listJoinRequests';
+export const DENY_JOIN_REQUEST_NSID = 'org.atgrp.denyJoinRequest';
+
+/** The spec's admin set: what the members page does as the group, a membership's create (admit,
+ *  with the join requests' two methods), update (change roles) and delete (remove), and the reads
+ *  they need. The host keeps the parts of it the approving member's roles allow and hands them
+ *  back as concrete scopes, so the granted scope says which of them the page offers. It also grants
+ *  what nothing here uses: the group's about, config and rules, invites, moderation and labels. */
+export const GROUP_MANAGE_SET_SCOPE = 'include:org.atgrp.authManageAdmin';
+
+/** The members-space grants in a granted scope for memberships in the group's own members space,
+ *  each as the actions it allows. */
+function membershipGrants(scope: string, groupDid: string): (readonly string[])[] {
+	return scope
+		.split(' ')
+		.filter((token) => token.startsWith(`space:${MEMBERS_SPACE_TYPE}?`))
+		.map((token) => new URLSearchParams(token.slice(token.indexOf('?') + 1)))
+		.filter((params) => {
+			const authority = params.get('authority') ?? 'self';
+			const skey = params.get('skey') ?? '*';
+			const collections = params.getAll('collection');
+			return (
+				[groupDid, 'self', '*'].includes(authority) &&
+				['self', '*'].includes(skey) &&
+				!params.has('manage') &&
+				(collections.length === 0 ||
+					collections.includes('*') ||
+					collections.includes(GROUP_MEMBERSHIP_COLLECTION))
+			);
+		})
+		.map(actionsOf);
+}
+
+/** What the members page may do as the group, by the scope the host granted: admit or deny those
+ *  asking to join, change a member's roles, and remove one. */
+export function grantsRoster(scope: string, groupDid: string): MemberActions {
+	const grants = membershipGrants(scope, groupDid);
+	const writes = (action: string) => grants.some((actions) => actions.includes(action));
+	return {
+		admit:
+			writes('create') &&
+			holdsRpc(scope, LIST_JOIN_REQUESTS_NSID) &&
+			holdsRpc(scope, DENY_JOIN_REQUEST_NSID),
+		assign: writes('update'),
+		remove: writes('delete')
+	};
+}
+
 /** What the page offers someone who linked the group. */
-export interface GroupAbilities extends MembersOnlyAbilities {
+export interface GroupAbilities extends MembersOnlyAbilities, MemberActions {
 	/** Post, edit and delete the group's public events. */
 	post: boolean;
 }
@@ -327,6 +378,13 @@ export interface GroupAbilities extends MembersOnlyAbilities {
 export function groupAbilities(scope: string, groupDid: string): GroupAbilities {
 	return {
 		post: grantsRepoWrites(scope, GROUP_EVENT_COLLECTION),
-		...grantsMembersOnly(scope, groupDid)
+		...grantsMembersOnly(scope, groupDid),
+		...grantsRoster(scope, groupDid)
 	};
+}
+
+/** A link is kept only while it does something here: posts events, public or members-only, turns
+ *  members-only events on, or manages members. */
+export function linkIsUseful(can: GroupAbilities): boolean {
+	return can.post || can.membersOnly || can.turnOnMembersOnly || managesAny(can);
 }
