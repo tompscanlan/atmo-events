@@ -6,7 +6,7 @@ and the parts that live outside this repo.
 
 ## Which branch is deployed
 
-This branch, `deploy/lighthouse-groups-4`, runs groups (Atmosphere Groups, `org.atgrp`, at the
+This branch, `deploy/lighthouse-groups-6`, runs groups (Atmosphere Groups, `org.atgrp`, at the
 globe's group host) beside a person's private events. It is the top of the groups stack, on
 upstream `main` (which has private events, #105, open to everyone since #131), plus commits of our
 own that never go upstream:
@@ -19,7 +19,7 @@ upstream/main (flo-bit)                   #105, #130, #131: private events, open
           the members page
            └ feat/groups-manage         group settings and picture, the Roles menu,
                                         the Event poster role
-              └ deploy/lighthouse-groups-4  + the demo strip (PUBLIC_NETWORK_NOTICE)
+              └ deploy/lighthouse-groups-6  + the demo strip (PUBLIC_NETWORK_NOTICE)
                                           + this folder
                                           + deploy/vendor: atmo-kit with the groups changes, packed
 ```
