@@ -119,6 +119,40 @@ describe("what a link's granted scope offers", () => {
 	});
 });
 
+describe("the group's members, for someone who approved atmo", () => {
+	/** Linked as a member of the group, with what the load counted and read. */
+	const memberLinked = (over: Record<string, unknown>) => {
+		const data = linkedPage({ public: true, listed: true });
+		return { ...data, group: { ...data.group, member: true }, ...over };
+	};
+
+	it('says how many wait to join, on Posting tools and on its way to the members page', async () => {
+		render(GroupPage, {
+			data: memberLinked({ waiting: { count: 2, more: false }, manageAgain: false }) as never
+		});
+		await expect
+			.element(page.getByRole('button', { name: 'Posting tools 2 asking to join' }))
+			.toBeVisible();
+		await page.getByRole('button', { name: 'Posting tools 2 asking to join' }).click();
+		const members = manage().getByRole('link', { name: 'Members 2 asking to join' });
+		await expect
+			.element(members)
+			.toHaveAttribute('href', `/groups/${encodeURIComponent(GROUP)}/members`);
+		expect(manage().getByRole('button', { name: 'Approve again' }).elements()).toHaveLength(0);
+	});
+
+	it('offers an admin whose link predates managing members to approve again, back to the members page', async () => {
+		render(GroupPage, { data: memberLinked({ waiting: null, manageAgain: true }) as never });
+		await openManage();
+		const again = manage().getByRole('button', { name: 'Approve again' });
+		await expect.element(again).toBeVisible();
+		const form = (again.element() as HTMLButtonElement).form!;
+		expect(form.getAttribute('action')).toBe('/oauth/group/link');
+		const sent = new FormData(form);
+		expect([sent.get('group'), sent.get('then')]).toEqual([GROUP, 'members']);
+	});
+});
+
 describe('a link whose group host could not be reached', () => {
 	it('shows the page as a visitor sees it, says why, and still unlinks', async () => {
 		const data = linkedPage({ public: true, listed: true });

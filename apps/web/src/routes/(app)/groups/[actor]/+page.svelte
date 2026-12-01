@@ -92,6 +92,12 @@
 				(data.calendar === 'ready' && !postsMembersOnly))
 		)
 	);
+	/** "2 asking to join", for a link that may admit them; nothing when none wait. */
+	let waitingLabel = $derived(
+		data.waiting && data.waiting.count > 0
+			? `${data.waiting.count}${data.waiting.more ? '+' : ''} asking to join`
+			: null
+	);
 	let hasEvents = $derived(
 		data.ongoingEvents.length > 0 ||
 			data.upcomingEvents.length > 0 ||
@@ -341,8 +347,16 @@
 							variant="primary">Post an event</Button
 						>
 					{/if}
+					<!-- With how many wait to join, for one who may let them in: the host sends no word. -->
 					<Button size="sm" variant="secondary" onclick={() => (manageOpen = true)}
-						>Posting tools</Button
+						>Posting tools{#if waitingLabel}<Badge>{waitingLabel}</Badge>{/if}</Button
+					>
+				{:else if group.personal && group.member}
+					<!-- Who else is in it; someone who approved atmo finds it in Posting tools. -->
+					<Button
+						size="sm"
+						variant="ghost"
+						href={resolve('/(app)/groups/[actor]/members', { actor: group.did })}>Members</Button
 					>
 				{/if}
 			{/snippet}
@@ -685,6 +699,34 @@
 				>
 			</section>
 
+			{#if group.member}
+				<section aria-label="Members" class="space-y-2">
+					{@render sectionHeading('Members')}
+					<div class="flex flex-wrap items-center gap-3">
+						<Button
+							size="sm"
+							variant="secondary"
+							href={resolve('/(app)/groups/[actor]/members', { actor: group.did })}
+							>Members {#if waitingLabel}<Badge>{waitingLabel}</Badge>{/if}</Button
+						>
+					</div>
+					{#if data.manageAgain}
+						<!-- Approved before atmo asked to manage members, by someone whose roles may. -->
+						<form method="POST" action="/oauth/group/link">
+							<input type="hidden" name="group" value={group.did} />
+							<input type="hidden" name="then" value="members" />
+							<p class="text-base-700 dark:text-base-300 text-sm">
+								You approved atmo before it could manage members. Approve again to manage them here.
+							</p>
+							<Button type="submit" size="sm" variant="secondary" disabled={busy} class="mt-3"
+								>Approve again</Button
+							>
+							{@render approvalHint('text-base-600 dark:text-base-400 mt-2 text-sm')}
+						</form>
+					{/if}
+				</section>
+			{/if}
+
 			{#if data.calendar}
 				<section aria-label="Members-only events" class="space-y-2">
 					{@render sectionHeading('Members-only events')}
@@ -738,7 +780,7 @@
 				{@render sectionHeading('At the group host')}
 				<div class="flex flex-wrap items-center gap-3">
 					<p class="text-base-600 dark:text-base-400 text-sm">
-						Members, requests to join, roles, name and description are changed there.
+						Name, description, roles, invites and moderation are changed there.
 					</p>
 					{#if group.hostSite}{@render hostButton(group.hostSite, group.handle)}{/if}
 				</div>

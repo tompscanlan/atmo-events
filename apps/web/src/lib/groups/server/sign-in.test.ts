@@ -407,6 +407,23 @@ describe('finishing a link started to post', () => {
 		expect(await linkedGroups(ALICE)).toEqual([GROUP]);
 	});
 
+	it('keeps a link that cannot post but may manage members, and goes back to the members page', async () => {
+		await storedState('s1', { groupDid: GROUP, by: ALICE, then: 'members' });
+		await startGroupLink(GROUP, ALICE);
+		// A role that may only remove members keeps, of the admin set, the membership's delete.
+		approved(
+			`${NO_POSTING_SCOPE} space:org.atgrp.members?authority=${GROUP}&skey=self&collection=org.atgrp.membership&action=read&action=delete`
+		);
+		expect(await finishGroupLink(params('s1'), ALICE)).toEqual({
+			ok: true,
+			groupDid: GROUP,
+			then: 'members',
+			canPost: false
+		});
+		expect(mocks.revoke).not.toHaveBeenCalled();
+		expect(await linkedGroups(ALICE)).toEqual([GROUP]);
+	});
+
 	it('keeps no link that cannot post when it was not asked for to post either', async () => {
 		await storedState('s1', { groupDid: GROUP, by: ALICE });
 		await startGroupLink(GROUP, ALICE);
