@@ -6,7 +6,7 @@ and the parts that live outside this repo.
 
 ## Which branch is deployed
 
-This branch, `deploy/lighthouse-groups-3`, runs groups (Atmosphere Groups, `org.atgrp`, at the
+This branch, `deploy/lighthouse-groups-4`, runs groups (Atmosphere Groups, `org.atgrp`, at the
 globe's group host) beside a person's private events. It is the top of the groups stack, on
 upstream `main` (which has private events, #105, open to everyone since #131), plus commits of our
 own that never go upstream:
@@ -17,7 +17,9 @@ upstream/main (flo-bit)                   #105, #130, #131: private events, open
      └ feat/groups-join                   join, ask to join, cancel, leave
         └ any group host, a public group's name and picture, members-only events,
           the members page
-           └ deploy/lighthouse-groups-3   + the demo strip (PUBLIC_NETWORK_NOTICE)
+           └ feat/groups-manage         group settings and picture, the Roles menu,
+                                        the Event poster role
+              └ deploy/lighthouse-groups-4  + the demo strip (PUBLIC_NETWORK_NOTICE)
                                           + this folder
                                           + deploy/vendor: atmo-kit with the groups changes, packed
 ```
@@ -41,8 +43,10 @@ the same build fast-forwards it.
   The release numbers its database migrations differently from the alpha, so moving an alpha PDS to
   it is not a plain image change: plan that move on its own. The PDS migrates its databases on
   start and cannot go back by image alone: back up its `/data` before any move.
-- **A group host**: bluesky-social/group-host 0.6.1, as snowglobe 0.8.0's `kind: atgrp` runs it
-  (with its patch for a private network), reachable from atmo at `GROUP_HOST_URL`.
+- **A group host**: bluesky-social/group-host 0.8.0, as snowglobe's `kind: atgrp` runs it on
+  `feat/group-host-0.8.0` (with its patch for a private network), reachable from atmo at
+  `GROUP_HOST_URL`. Set `HANDLE_RESOLVERS=well-known` (the old `well-known:https` stops 0.8.0 from
+  starting), with `EXTRA_CA_CERTS` and `PRIVATE_ADDRESSES=on` as before.
 - **Lexicons, published where the globe's PDSes look for them**, before anyone's first permission
   (a failed lookup sticks for about 5 minutes): the spec's 32 `org.atgrp` lexicons, whose
   `org.atgrp.authParticipate` set a person's join asks for, and Lexicon Community's calendar
@@ -50,7 +54,7 @@ the same build fast-forwards it.
   what the consent screen shows) and the `community.lexicon.calendar.authFull` set. `lexicons/`
   here holds them as they were tried, and `app.bsky.authCreatePosts`, which a person's sign-in
   already asks for (a globe that runs atmo today has it). `snowglobe lexicons
-  deploy/snowglobe/lexicons` publishes all 35 to a globe's lexicon authority. The `org.atgrp` ones are the spec's; group-host 0.6.1
+  deploy/snowglobe/lexicons` publishes all 35 to a globe's lexicon authority. The `org.atgrp` ones are the spec's; group-host 0.8.0
   carries a later copy, whose `authParticipate` also names three of the host's own methods.
 - **The group host able to read `community.lexicon.calendar.authFull`.** A group's sign-in asks
   for that set, and the group host reads another app's set from DNS (`_lexicon.calendar.lexicon.community`,
