@@ -11,7 +11,13 @@ const mocks = vi.hoisted(() => ({
 	listMembersOnlyEvents: vi.fn(),
 	readCalendarSpace: vi.fn(),
 	readRolesAsPerson: vi.fn(),
-	membersOnlyOnApproval: vi.fn()
+	membersOnlyOnApproval: vi.fn(),
+	listJoinRequests: vi.fn(),
+	readOwnRoles: vi.fn()
+}));
+vi.mock('#lib/groups/server/roster.js', () => ({
+	listJoinRequests: mocks.listJoinRequests,
+	readOwnRoles: mocks.readOwnRoles
 }));
 vi.mock('#lib/groups/server/context.js', () => ({
 	groupView: mocks.groupView,
@@ -535,5 +541,80 @@ describe("a group page's calendar setup, for a member's link approved before it 
 		linkedFor(member);
 		mocks.membersOnlyOnApproval.mockRejectedValue(new Error('502'));
 		expect((await load(request('', ALICE))).calendar).toBeNull();
+	});
+});
+
+describe("a group page's members, for someone who approved atmo at the group host", () => {
+	const writer = { did: GROUP, handle: vi.fn() };
+	const NONE = { post: true, membersOnly: false, turnOnMembersOnly: false };
+	const linkedAs = (can: Record<string, boolean>) => {
+		mocks.callerSession.mockResolvedValue({ did: ALICE, scope: 'atproto', handle: vi.fn() });
+		mocks.groupView.mockResolvedValue({
+			did: GROUP,
+			name: 'Knitters',
+			member: true,
+			hostOrigin: 'https://host.example',
+			linked: { can: { ...NONE, admit: false, assign: false, remove: false, ...can } }
+		});
+	};
+	const ADMIN_ROLES = {
+		yours: ['member', 'admin'],
+		roleRecords: [{ rkey: 'admin', value: { permissions: ['include:org.atgrp.authManageAdmin'] } }]
+	};
+
+	beforeEach(() => {
+		mocks.requireGroupWriter.mockResolvedValue(writer);
+		mocks.listJoinRequests.mockResolvedValue({
+			requests: [{ did: 'did:plc:dana' }, { did: 'did:plc:carol' }],
+			more: false
+		});
+		mocks.readOwnRoles.mockResolvedValue(ADMIN_ROLES);
+	});
+
+	it('counts those waiting to join, as the group, for a link that may admit them', async () => {
+		linkedAs({ admit: true, assign: true, remove: true });
+		const page = await load(request('', ALICE));
+		expect(mocks.listJoinRequests).toHaveBeenCalledWith(writer, { handles: false });
+		expect(page.waiting).toEqual({ count: 2, more: false });
+		// It may manage already: nothing to approve again, and no roles read for it.
+		expect(page.manageAgain).toBe(false);
+		expect(mocks.readOwnRoles).not.toHaveBeenCalled();
+	});
+
+	it('counts nothing for a link that may not admit, and still shows the page when the count fails', async () => {
+		linkedAs({ remove: true });
+		expect((await load(request('', ALICE))).waiting).toBeNull();
+		expect(mocks.listJoinRequests).not.toHaveBeenCalled();
+
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		linkedAs({ admit: true });
+		mocks.listJoinRequests.mockRejectedValue(new Error('down'));
+		expect((await load(request('', ALICE))).waiting).toBeNull();
+	});
+
+	it('asks an admin whose link was approved before atmo could manage members to approve again', async () => {
+		linkedAs({});
+		const page = await load(request('', ALICE));
+		expect(mocks.readOwnRoles).toHaveBeenCalledWith(expect.objectContaining({ did: ALICE }), {
+			did: GROUP,
+			origin: 'https://host.example'
+		});
+		expect(page.manageAgain).toBe(true);
+	});
+
+	it('asks nobody to approve again whose roles cannot manage members, or whose roles could not be read', async () => {
+		linkedAs({});
+		mocks.readOwnRoles.mockResolvedValue({
+			yours: ['member', 'event-poster'],
+			roleRecords: [
+				...ADMIN_ROLES.roleRecords,
+				{ rkey: 'event-poster', value: { permissions: ['repo:community.lexicon.calendar.event'] } }
+			]
+		});
+		expect((await load(request('', ALICE))).manageAgain).toBe(false);
+
+		vi.spyOn(console, 'info').mockImplementation(() => {});
+		mocks.readOwnRoles.mockRejectedValue(new Error('down'));
+		expect((await load(request('', ALICE))).manageAgain).toBe(false);
 	});
 });

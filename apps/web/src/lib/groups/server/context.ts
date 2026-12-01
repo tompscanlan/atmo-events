@@ -20,6 +20,7 @@ import {
 	holdsParticipate,
 	holdsRpc,
 	JOIN_REQUEST_NSID,
+	linkIsUseful,
 	type GroupAbilities
 } from '../scopes';
 import {
@@ -85,6 +86,9 @@ export interface GroupView {
 	home: string | null;
 	/** Its group host's own site: the origin of the PDS its DID document names. */
 	hostSite: GroupHostSite | null;
+	/** The origin this site reads the group at with the caller's own access: its group host, when
+	 *  it is one this site asks and not a server found to be no group host. */
+	hostOrigin: string | null;
 	/** Whether this site acts at its group host at all, any host it asks (`allowedHostOrigin`) that
 	 *  passed the check of a group host (`groupHostCheck`): joining it, reading it with the caller's
 	 *  own access, and posting for it through a link. */
@@ -154,8 +158,8 @@ export interface GroupWriter {
  *  has its own limit, and a host that is down would otherwise cost the sum of them. */
 export const LINKED_READ_LIMIT_MS = 10_000;
 
-/** `no-role`: the link can't post, public or members-only events, nor turn members-only events
- *  on, as approved or for the person's role now. `hidden`: the group's host refused the read for a
+/** `no-role`: the link can't post, public or members-only events, turn members-only events on, nor
+ *  manage members, as approved or for the person's role now. `hidden`: the group's host refused the read for a
  *  reason that is not the person's role, so the link is kept. */
 type LinkedRead = LinkedGroup | 'refused' | 'no-role' | 'hidden' | 'unreachable';
 
@@ -198,8 +202,9 @@ async function readLinked(
 		// The host refused a public post for their role since: approving again would not bring it
 		// back, until an admin changes the role.
 		const can = refused ? { ...granted, post: false } : granted;
-		// Members-only events count: posting them, or turning them on, which a link may do first.
-		if (!can.post && !can.membersOnly && !can.turnOnMembersOnly) {
+		// Members-only events count: posting them, or turning them on, which a link may do first; so
+		// does managing members.
+		if (!linkIsUseful(can)) {
 			console.info(`[groups] ${groupDid}: ${personDid}'s link was approved without posting`);
 			return 'no-role';
 		}
@@ -571,6 +576,7 @@ export async function groupView(
 		avatar: profile?.avatar && shownPublic ? groupPicturePath(group.did, profile.avatar.cid) : null,
 		home: groupHome(group.handle),
 		hostSite: groupHostSite(group.pds),
+		hostOrigin,
 		canAct: groupSignInAvailable() && hostCheck === 'host',
 		linked,
 		relink,

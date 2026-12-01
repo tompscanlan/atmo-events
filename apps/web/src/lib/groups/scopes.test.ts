@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
 	CONFIRMED_GROUPS_SCOPE,
 	grantsRepoWrites,
+	grantsRoster,
 	groupAbilities,
+	linkIsUseful,
 	holdsConfirmationGrant,
 	holdsConfirmedGroups,
 	holdsMetaRead,
@@ -30,7 +32,7 @@ const MEMBERS_ONLY = MEMBERS_ONLY_SCOPES.map((s) =>
 );
 
 describe('what a group session may do, by the scope its host granted', () => {
-	it("lets an admin's session, which keeps every grant asked, post", () => {
+	it("lets an admin's session approved before atmo asked to manage members post, and manage none", () => {
 		const scope = [
 			'atproto',
 			META_READ,
@@ -43,7 +45,10 @@ describe('what a group session may do, by the scope its host granted', () => {
 			post: true,
 			turnOnMembersOnly: true,
 			membersOnly: true,
-			readSpaceIndex: true
+			readSpaceIndex: true,
+			admit: false,
+			assign: false,
+			remove: false
 		});
 	});
 
@@ -58,12 +63,58 @@ describe('what a group session may do, by the scope its host granted', () => {
 	it("lets a member's session, which keeps only reads, do none of it", () => {
 		// The host keeps of the calendar grant only what the space's policy gives a member: a read.
 		const eventsRead = `space:community.lexicon.calendar.collection?authority=${GROUP}&skey=self&collection=community.lexicon.calendar.event&action=read`;
-		expect(groupAbilities(`atproto ${META_READ} ${eventsRead}`, GROUP)).toEqual({
+		const can = groupAbilities(`atproto ${META_READ} ${eventsRead}`, GROUP);
+		expect(can).toEqual({
 			post: false,
 			turnOnMembersOnly: false,
 			membersOnly: false,
-			readSpaceIndex: false
+			readSpaceIndex: false,
+			admit: false,
+			assign: false,
+			remove: false
 		});
+		expect(linkIsUseful(can)).toBe(false);
+	});
+
+	// The admin set, as group-host 0.6.1 hands it back expanded for an admin: the members space's
+	// part names memberships among other collections, beside the methods for join requests.
+	const ADMIN_SET_GRANTED = [
+		`space:org.atgrp.members?authority=${GROUP}&skey=self&collection=org.atgrp.rule&collection=org.atgrp.labeler&collection=org.atgrp.role&collection=org.atgrp.membership&collection=com.atproto.label.record&action=read&action=create&action=update&action=delete`,
+		`space:org.atgrp.members?authority=${GROUP}&skey=self&action=read&manage=update`,
+		'rpc:org.atgrp.listJoinRequests?aud=*',
+		'rpc:org.atgrp.denyJoinRequest?aud=*'
+	];
+
+	it("lets an admin's session, granted the admin set, approve, deny, change roles and remove", () => {
+		const scope = ['atproto', META_READ, EVENT_WRITES, ...MEMBERS_ONLY, ...ADMIN_SET_GRANTED];
+		expect(groupAbilities(scope.join(' '), GROUP)).toMatchObject({
+			post: true,
+			admit: true,
+			assign: true,
+			remove: true
+		});
+	});
+
+	it('manages members only as far as the granted membership writes and methods go', () => {
+		const memberships = (actions: string, group = GROUP) =>
+			`space:org.atgrp.members?authority=${group}&skey=self&collection=org.atgrp.membership&${actions}`;
+		const methods = ['rpc:org.atgrp.listJoinRequests?aud=*', 'rpc:org.atgrp.denyJoinRequest?aud=*'];
+		// A moderator's part of the set: removing only.
+		expect(grantsRoster(memberships('action=read&action=delete'), GROUP)).toEqual({
+			admit: false,
+			assign: false,
+			remove: true
+		});
+		// Admitting takes the create and both of the join requests' methods.
+		expect(grantsRoster(memberships('action=read&action=create'), GROUP).admit).toBe(false);
+		expect(
+			grantsRoster([memberships('action=read&action=create'), ...methods].join(' '), GROUP).admit
+		).toBe(true);
+		// Another group's members space, or managing the space itself, writes no memberships here.
+		const elsewhere = grantsRoster(memberships('action=update', 'did:plc:other'), GROUP);
+		expect(elsewhere.assign).toBe(false);
+		const manage = `space:org.atgrp.members?authority=${GROUP}&skey=self&manage=update`;
+		expect(grantsRoster(manage, GROUP)).toEqual({ admit: false, assign: false, remove: false });
 	});
 
 	it('takes any read of the members space as a read of its index, which a read of a space is', () => {
