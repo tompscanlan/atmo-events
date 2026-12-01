@@ -1,4 +1,5 @@
-// The group page, which links to the group host's own site for what changes there.
+// The group page's Posting tools: its settings here, and a link to the group host's own site for
+// what atmo leaves there.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
@@ -25,7 +26,8 @@ const GROUP = 'did:plc:group';
 const CAN = {
 	post: true,
 	turnOnMembersOnly: false,
-	membersOnly: false
+	membersOnly: false,
+	settings: false
 };
 
 /** The page as its load returns it for someone who linked the group, with a link that may do
@@ -72,10 +74,9 @@ async function openManage() {
 	await page.getByRole('button', { name: 'Posting tools', exact: true }).click();
 	await expect.element(manage()).toBeVisible();
 }
-const atHost = () => page.getByRole('link', { name: 'Manage at host.example' });
+const atHost = () => page.getByRole('link', { name: 'Open host.example' });
 const shown = () => (document.body.textContent ?? '').replace(/\s+/g, ' ');
-const SAID =
-	'At the group host Name, description, roles, invites and moderation are changed there.';
+const SAID = 'Invites, rules, moderation and other roles are managed at the group host.';
 
 afterEach(() => vi.resetAllMocks());
 
@@ -104,5 +105,22 @@ describe("the group host's own site", () => {
 		await openManage();
 		expect(atHost().elements()).toHaveLength(0);
 		expect(shown()).toContain(SAID);
+	});
+});
+
+describe('the settings', () => {
+	const settings = () => manage().element().querySelector('a[href$="/settings"]');
+
+	it('are offered in Posting tools to a link that may change them', async () => {
+		render(GroupPage, { data: linkedPage({ settings: true }) as never });
+		await openManage();
+		expect(settings()?.textContent?.trim()).toBe('Settings');
+		expect(shown()).toContain('Members and settings');
+	});
+
+	it('are not offered to a link that may not', async () => {
+		render(GroupPage, { data: linkedPage() as never });
+		await openManage();
+		expect(settings()).toBeNull();
 	});
 });

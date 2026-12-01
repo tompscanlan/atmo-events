@@ -6,6 +6,8 @@
 // approval is still refused then. Values and pure checks only, so the OAuth config, pages and tests
 // can import them.
 import {
+	GROUP_ABOUT_COLLECTION,
+	GROUP_CONFIG_COLLECTION,
 	GROUP_CONFIRMATION_COLLECTION,
 	GROUP_EVENT_COLLECTION,
 	GROUP_MEMBERSHIP_COLLECTION,
@@ -193,6 +195,45 @@ const META_SELF = `space:${META_SPACE_TYPE}?authority=self&skey=self`;
  *  key and one without, break it. */
 export const GROUP_META_READ_SCOPE = `${META_SELF}&action=read`;
 
+/** The meta-space grants in a granted scope, for the group's own meta space: the host gives back
+ *  `authority=self` as the group's DID. */
+function metaGrants(scope: string, groupDid: string): URLSearchParams[] {
+	return scope
+		.split(' ')
+		.filter((token) => token.startsWith(`space:${META_SPACE_TYPE}?`))
+		.map((token) => new URLSearchParams(token.slice(token.indexOf('?') + 1)))
+		.filter((params) => {
+			const authority = params.get('authority') ?? 'self';
+			const skey = params.get('skey') ?? '*';
+			return [groupDid, 'self', '*'].includes(authority) && ['self', '*'].includes(skey);
+		});
+}
+
+/** No `create` needed: the host makes a group's about record and config with the group, and takes
+ *  a put of a record that is there as its update. */
+function writesMetaRecord(grants: URLSearchParams[], collection: string): boolean {
+	return grants.some((grant) => {
+		const collections = grant.getAll('collection');
+		return (
+			(collections.includes('*') || collections.includes(collection)) &&
+			actionsOf(grant).includes('update')
+		);
+	});
+}
+
+/** Whether the granted scope lets the session change the group's settings: its about record (name,
+ *  description, website and picture) and config (who may join), and the meta space's policy
+ *  (whether it is public). The spec's admin set gives all three, as the host hands it back
+ *  expanded. */
+export function grantsSettings(scope: string, groupDid: string): boolean {
+	const grants = metaGrants(scope, groupDid);
+	return (
+		writesMetaRecord(grants, GROUP_ABOUT_COLLECTION) &&
+		writesMetaRecord(grants, GROUP_CONFIG_COLLECTION) &&
+		grants.some((grant) => grant.getAll('manage').includes('update'))
+	);
+}
+
 /** The calendar's permission set, the one a person's own sign-in asks for: making, changing and
  *  deleting events and RSVPs. A group host gives a group's session the parts of it the approving
  *  member's roles allow, so a role that may post events but not write RSVPs keeps the event writes,
@@ -326,9 +367,10 @@ export const DENY_JOIN_REQUEST_NSID = 'org.atgrp.denyJoinRequest';
 
 /** The spec's admin set: what the members page does as the group, a membership's create (admit,
  *  with the join requests' two methods), update (change roles) and delete (remove), and the reads
- *  they need. The host keeps the parts of it the approving member's roles allow and hands them
- *  back as concrete scopes, so the granted scope says which of them the page offers. It also grants
- *  what nothing here uses: the group's about, config and rules, invites, moderation and labels. */
+ *  they need; and what the settings page writes, the about record and config in the meta space
+ *  and that space's policy. The host keeps the parts of it the approving member's roles allow and
+ *  hands them back as concrete scopes, so the granted scope says which of them the pages offer. It
+ *  also grants what nothing here uses: the group's rules, invites, moderation and labels. */
 export const GROUP_MANAGE_SET_SCOPE = 'include:org.atgrp.authManageAdmin';
 
 /** The members-space grants in a granted scope for memberships in the group's own members space,
@@ -373,18 +415,21 @@ export function grantsRoster(scope: string, groupDid: string): MemberActions {
 export interface GroupAbilities extends MembersOnlyAbilities, MemberActions {
 	/** Post, edit and delete the group's public events. */
 	post: boolean;
+	/** Change its name, description, website, picture, who may join and whether it is public. */
+	settings: boolean;
 }
 
 export function groupAbilities(scope: string, groupDid: string): GroupAbilities {
 	return {
 		post: grantsRepoWrites(scope, GROUP_EVENT_COLLECTION),
+		settings: grantsSettings(scope, groupDid),
 		...grantsMembersOnly(scope, groupDid),
 		...grantsRoster(scope, groupDid)
 	};
 }
 
 /** A link is kept only while it does something here: posts events, public or members-only, turns
- *  members-only events on, or manages members. */
+ *  members-only events on, manages members, or changes the group's settings. */
 export function linkIsUseful(can: GroupAbilities): boolean {
-	return can.post || can.membersOnly || can.turnOnMembersOnly || managesAny(can);
+	return can.post || can.membersOnly || can.turnOnMembersOnly || managesAny(can) || can.settings;
 }

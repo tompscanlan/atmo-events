@@ -29,7 +29,7 @@ import {
 	SPACE_POLICY_RKEY,
 	type GroupJoinPolicy
 } from '../ids';
-import { groupJoinPolicy, groupWebsite } from '../fields';
+import { GROUP_PICTURE_BYTES, GROUP_PICTURE_TYPES, groupJoinPolicy, groupWebsite } from '../fields';
 import { groupHostUrl } from './enabled';
 import { allowedHostOrigin } from './host-api';
 import {
@@ -373,12 +373,6 @@ export interface GroupProfile {
 	/** Its picture; left out when it has none, or one this site would not serve. */
 	avatar?: GroupPicture;
 }
-
-/** The types the about record takes for its picture, each one a browser shows as an image and
- *  never runs. */
-const GROUP_PICTURE_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/webp'];
-/** The about record's bound on its picture. */
-export const GROUP_PICTURE_BYTES = 2_000_000;
 
 /** The about record's `avatar`, a blob: its CID and type. */
 function groupPicture(value: unknown): GroupPicture | null {
