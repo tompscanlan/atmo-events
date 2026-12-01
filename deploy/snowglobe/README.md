@@ -6,16 +6,18 @@ and the parts that live outside this repo.
 
 ## Which branch is deployed
 
-This branch, `deploy/lighthouse-groups-2`, runs groups (Atmosphere Groups, `org.atgrp`, at the
+This branch, `deploy/lighthouse-groups-3`, runs groups (Atmosphere Groups, `org.atgrp`, at the
 globe's group host) beside a person's private events. It is the top of the groups stack, on
-upstream `main` (which has private events, #105), plus commits of our own that never go upstream:
+upstream `main` (which has private events, #105, open to everyone since #131), plus commits of our
+own that never go upstream:
 
 ```
-upstream/main (flo-bit)                   #105 private events, merged
+upstream/main (flo-bit)                   #105, #130, #131: private events, open to everyone
   └ feat/groups-link-group                link a group and post as it; browse groups
      └ feat/groups-join                   join, ask to join, cancel, leave
-        └ members-only events, any group host, a public group's name and picture
-           └ deploy/lighthouse-groups-2   + the demo strip (PUBLIC_NETWORK_NOTICE)
+        └ any group host, a public group's name and picture, members-only events,
+          the members page
+           └ deploy/lighthouse-groups-3   + the demo strip (PUBLIC_NETWORK_NOTICE)
                                           + this folder
                                           + deploy/vendor: atmo-kit with the groups changes, packed
 ```
@@ -30,11 +32,15 @@ the same build fast-forwards it.
 
 ## What the globe must run
 
-- **A PDS on the spaces alpha of 24 Nov** (permissioned-data-alpha `1f510f8e`, snowglobe's
-  `spaces-alpha-20261124`). This build names spaces `at:space/…`, as that alpha does, and the group
-  host's members' spaces want it. When the alpha moves, the PDS and atmo move in one lab-infra
-  commit. The PDS migrates its databases (on start, and per account on first open), so it cannot go
-  back by image alone: back up its `/data` first.
+- **A PDS with spaces: the spaces alpha of 24 Nov or a release from `@atproto/pds` 0.6.0.** The
+  alpha is permissioned-data-alpha `1f510f8e`, snowglobe's `spaces-alpha-20261124`; the release is
+  `ghcr.io/bluesky-social/pds:0.4.600`, which upstream's e2e tests run. This build names spaces
+  `at:space/…`, as both do, and no longer reads the older alpha's `at://…/space/` form, so a PDS on
+  the 11/12 alpha or older does not work. Its Spaces packages (`@atproto/space` 0.1.0) match the 24
+  Nov alpha's apart from version, and the `com.atproto.space` lexicons differ only in descriptions.
+  The release numbers its database migrations differently from the alpha, so moving an alpha PDS to
+  it is not a plain image change: plan that move on its own. The PDS migrates its databases on
+  start and cannot go back by image alone: back up its `/data` before any move.
 - **A group host**: bluesky-social/group-host 0.6.1, as snowglobe 0.8.0's `kind: atgrp` runs it
   (with its patch for a private network), reachable from atmo at `GROUP_HOST_URL`.
 - **Lexicons, published where the globe's PDSes look for them**, before anyone's first permission
@@ -56,12 +62,15 @@ the same build fast-forwards it.
 ## Settings
 
 The network settings (`PUBLIC_PLC_URL` and the rest, apps/web/.env.example) plus
-`PRIVATE_EVENTS=true`, `SPACES_PDS_URL` and the demo strip's `PUBLIC_NETWORK_NOTICE` and
+`SPACES_PDS_URL` and the demo strip's `PUBLIC_NETWORK_NOTICE` and
 `PUBLIC_NETWORK_NOTICE_URL`, all read when atmo starts. For groups: `GROUP_HOST_URL`, the globe's
 group host (setting it turns groups on, and "Make a group" opens its /new page), and
 `OAUTH_PUBLIC_URL`, atmo's own https origin, without which a group cannot be approved for posting.
 Secrets: `COOKIE_SECRET`, `CLIENT_ASSERTION_KEY` and `CRON_SECRET` (seal-secrets.sh). The worker's
 timer posts to `/api/cron` with `CRON_SECRET`, so without it nothing is ingested.
+
+Private events need no setting of their own any more: `PRIVATE_EVENTS` is no longer read, so a
+leftover value does nothing and can go.
 
 Turning groups on indexes group declarations written from then on. Older ones (groups made at the
 host before) need `contrail backfill --only records`, run with the same `GROUP_HOST_URL` in its
