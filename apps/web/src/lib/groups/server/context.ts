@@ -184,7 +184,7 @@ async function readLinked(
 			// As granted at the approval; a refresh would not change it.
 			session.getTokenInfo(false)
 		]);
-		const can = groupAbilities(token.scope);
+		const can = groupAbilities(token.scope, groupDid);
 		if (!can.post) {
 			console.info(`[groups] ${groupDid}: ${personDid}'s link was approved without posting`);
 			return 'no-role';
