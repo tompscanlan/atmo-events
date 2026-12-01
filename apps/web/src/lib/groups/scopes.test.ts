@@ -3,6 +3,7 @@ import {
 	CONFIRMED_GROUPS_SCOPE,
 	grantsRepoWrites,
 	grantsRoster,
+	grantsSettings,
 	groupAbilities,
 	linkIsUseful,
 	holdsConfirmationGrant,
@@ -48,7 +49,8 @@ describe('what a group session may do, by the scope its host granted', () => {
 			readSpaceIndex: true,
 			admit: false,
 			assign: false,
-			remove: false
+			remove: false,
+			settings: false
 		});
 	});
 
@@ -71,7 +73,8 @@ describe('what a group session may do, by the scope its host granted', () => {
 			readSpaceIndex: false,
 			admit: false,
 			assign: false,
-			remove: false
+			remove: false,
+			settings: false
 		});
 		expect(linkIsUseful(can)).toBe(false);
 	});
@@ -115,6 +118,30 @@ describe('what a group session may do, by the scope its host granted', () => {
 		expect(elsewhere.assign).toBe(false);
 		const manage = `space:org.atgrp.members?authority=${GROUP}&skey=self&manage=update`;
 		expect(grantsRoster(manage, GROUP)).toEqual({ admit: false, assign: false, remove: false });
+	});
+
+	// The admin set's meta-space part, as group-host 0.6.1 hands it back expanded for an admin.
+	const META_SET_GRANTED = [
+		`space:org.atgrp.meta?authority=${GROUP}&skey=self&collection=org.atgrp.about&collection=org.atgrp.config&collection=com.atproto.label.record&action=read&action=create&action=update&action=delete`,
+		`space:org.atgrp.meta?authority=${GROUP}&skey=self&action=read&manage=update`
+	];
+
+	it("lets an admin's session, granted the admin set, change the settings, and keeps a link that does only that", () => {
+		const can = groupAbilities(['atproto', META_READ, ...META_SET_GRANTED].join(' '), GROUP);
+		expect(can).toMatchObject({ settings: true, post: false, admit: false });
+		expect(linkIsUseful(can)).toBe(true);
+	});
+
+	it('changes the settings only with the about record, the config and the policy all granted', () => {
+		const [records, policy] = META_SET_GRANTED;
+		const about = records.replace('&collection=org.atgrp.config', '');
+		const readOnly = records.replace(/&action=(create|update|delete)/g, '');
+		expect(grantsSettings(`${about} ${policy}`, GROUP)).toBe(false);
+		expect(grantsSettings(`${readOnly} ${policy}`, GROUP)).toBe(false);
+		expect(grantsSettings(records, GROUP)).toBe(false);
+		// Another group's meta space is none of this group's.
+		const theirs = META_SET_GRANTED.map((t) => t.replace(GROUP, 'did:plc:other')).join(' ');
+		expect(grantsSettings(theirs, GROUP)).toBe(false);
 	});
 
 	it('takes any read of the members space as a read of its index, which a read of a space is', () => {
