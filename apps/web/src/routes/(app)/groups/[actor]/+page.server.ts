@@ -5,6 +5,7 @@ import { EMPTY_ONGOING, ongoingQuery } from '#lib/contrail/ongoing.js';
 import { flattenEventRecords, listAuthoredEventsFromContrail } from '#lib/contrail.js';
 import { hasEnded } from '#lib/past-events.js';
 import { getProfileCounts } from '#lib/server/profile-counts.js';
+import { holdsJoin } from '#lib/groups/scopes.js';
 import { groupAccess } from '#lib/groups/permissions-asked.js';
 import { groupView, type LinkedGroup } from '#lib/groups/server/context.js';
 import { requireGroupsEnabled } from '#lib/groups/server/enabled.js';
@@ -116,6 +117,9 @@ export async function load({ params, locals, url, setHeaders }) {
 		eventsCreated: eventCounts?.created ?? null,
 		signedIn: Boolean(locals.did),
 		you: locals.did,
+		/** Their sign-in lacks some of what joining asks for, as one granted before it was all asked
+		 *  may: a join goes to their server for it first. */
+		joinAsks: person !== null && !holdsJoin(person.scope),
 		/** What the person's own sign-in needs before they can join or see the group as a member. */
 		access,
 		spacesServer: access === 'refused' ? spacesServer() : null,

@@ -20,7 +20,12 @@ vi.mock('#lib/contrail/ongoing.js', async (importActual) => ({
 }));
 vi.mock('#lib/server/profile-counts.js', () => ({ getProfileCounts: mocks.getProfileCounts }));
 vi.mock('#lib/contrail/index.js', () => ({ getServerClient: () => ({}) }));
-
+import {
+	CONFIRMED_GROUPS_SCOPE,
+	JOIN_REQUEST_SCOPE,
+	YOUR_GROUPS_SCOPE
+} from '#lib/groups/scopes.js';
+import { GUEST_SCOPE } from '#lib/private-events/scopes.js';
 import { load } from './+page.server';
 
 const GROUP = 'did:plc:group';
@@ -86,6 +91,7 @@ describe('a group page', () => {
 	});
 
 	it('says why, and what to do, to someone whose link was just dropped for their role', async () => {
+		mocks.callerSession.mockResolvedValue({ did: ALICE, scope: 'atproto', handle: vi.fn() });
 		mocks.groupView.mockResolvedValue({
 			did: GROUP,
 			name: 'Knitters',
@@ -174,6 +180,28 @@ describe('a group page', () => {
 		mocks.callerSession.mockResolvedValue({ did: ALICE, scope: 'atproto', handle: vi.fn() });
 		mocks.groupView.mockResolvedValue({ did: GROUP, name: 'Knitters', askAccess: false });
 		expect((await load(request(`?asked=${ALICE}`, ALICE))).access).toBeNull();
+	});
+
+	it('has a join ask first of a sign-in granted before it listed their groups, not of one granted all', async () => {
+		const granted = (scopes: readonly string[]) => ({
+			did: ALICE,
+			scope: ['atproto', ...scopes].join(' '),
+			handle: vi.fn()
+		});
+		// The participate set as a person's PDS hands it back, expanded, with the rest joining asks.
+		const before = [
+			'space:org.atgrp.meta?authority=*&skey=self&action=read',
+			'space:org.atgrp.members?authority=*&skey=self&collection=org.atgrp.confirmation',
+			'rpc?lxm=org.atgrp.requestJoin&lxm=org.atgrp.cancelJoinRequest&lxm=org.atgrp.leaveGroup&aud=*',
+			YOUR_GROUPS_SCOPE,
+			JOIN_REQUEST_SCOPE,
+			GUEST_SCOPE
+		];
+		mocks.groupView.mockResolvedValue({ did: GROUP, name: 'Knitters', askAccess: false });
+		mocks.callerSession.mockResolvedValue(granted(before));
+		expect(await load(request('', ALICE))).toMatchObject({ access: null, joinAsks: true });
+		mocks.callerSession.mockResolvedValue(granted([...before, CONFIRMED_GROUPS_SCOPE]));
+		expect((await load(request('', ALICE))).joinAsks).toBe(false);
 	});
 });
 

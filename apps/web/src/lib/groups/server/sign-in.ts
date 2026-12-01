@@ -22,7 +22,12 @@ import { createActorResolver } from '@svelte-atproto/oauth/network';
 import { oauthRequestLock } from '#lib/atproto/server/oauth.js';
 import { oauthOrigin } from '#lib/atproto/server/origin.js';
 import { timeLimitedNetwork } from '#lib/spaces/server/other-servers.js';
-import { groupAbilities, GROUP_CALENDAR_SET_SCOPE, GROUP_META_READ_SCOPE } from '../scopes';
+import {
+	groupAbilities,
+	GROUP_CALENDAR_SET_SCOPE,
+	GROUP_META_READ_SCOPE,
+	MEMBERS_ONLY_SCOPES
+} from '../scopes';
 import { groupsEnabled } from './enabled';
 import { forgetHeldAtGroupHost } from './group';
 import { listKeys, prefixedKV } from './kv';
@@ -55,13 +60,16 @@ const STATE_TTL_SECONDS = 600;
 
 /** The host narrows each scope to what the approving member's roles allow: of the calendar set,
  *  the parts they grant; the meta read whole, its own scope so that it survives for a member whose
- *  roles grant no writes; image uploads only beside a write it keeps. Every scope for one space
- *  names the same key, since the host's approval page cannot show one space as two rows. */
+ *  roles grant no writes; image uploads only beside a write it keeps; and each of members-only
+ *  events' scopes whole, each its own. Every scope for one space names the same key, since the
+ *  host's approval page cannot show one space as two rows. Turning members-only events on reads
+ *  the group's index of its spaces, in the members space. */
 export const GROUP_SESSION_SCOPE = [
 	'atproto',
 	GROUP_META_READ_SCOPE,
 	GROUP_CALENDAR_SET_SCOPE,
-	scope.blob({ accept: ['image/*'] })
+	scope.blob({ accept: ['image/*'] }),
+	...MEMBERS_ONLY_SCOPES
 ].join(' ');
 
 /** A loopback client cannot have a second client_id. One client serves every group host: it finds
@@ -365,7 +373,7 @@ export async function finishGroupLink(
 	// A link that can't post (or can't be told to) is of no use, and would stay approved for less
 	// once an admin lets the person's role post: they approve afresh instead. Only the new grant is
 	// revoked; a link the person already has stays as it is, since it may still post.
-	if (scope === null || !groupAbilities(scope).post) {
+	if (scope === null || !groupAbilities(scope, link.groupDid).post) {
 		await revokeApproval(client, link.groupDid);
 		// A link that can't be read is taken as none: the page then says what to do next.
 		const kept = await hasGroupSession(link.groupDid, link.by).catch((e) => {
