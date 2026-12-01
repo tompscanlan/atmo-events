@@ -201,6 +201,18 @@ export function fakeCalendar() {
 		}
 		const q = url.searchParams;
 		if (url.pathname.endsWith('listRecords')) {
+			// A member's own RSVPs, in their repo there.
+			const repo = q.get('repo');
+			if (repo !== GROUP && q.get('collection') === RSVP) {
+				if (!spaceAt(q.get('space'))) return fail(400, 'InvalidRequest');
+				const records = [...state.rsvps]
+					.filter(([key]) => key.startsWith(`${repo}/`))
+					.map(([key, value]) => {
+						const rkey = key.slice(`${repo}/`.length);
+						return { collection: RSVP, rkey, cid: `cid-rsvp-${rkey}`, value };
+					});
+				return Response.json({ records, cursor: null });
+			}
 			if (q.get('space') === MEMBERS && q.get('collection') === ROLE) {
 				const records = [...state.roles].map(([rkey, value]) => ({
 					collection: ROLE,
