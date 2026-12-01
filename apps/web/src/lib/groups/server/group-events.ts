@@ -439,6 +439,35 @@ export async function turnOnMembersOnly(
 	return shown(made);
 }
 
+/** Lets `role` post the group's members-only events too, as `turnOnMembersOnly` lets each role
+ *  then able to post its public events: a grant for it in the policy of the calendar in use, which
+ *  `com.atproto.space.updateSpace` takes whole, its other grants as they are. `off` when there is no
+ *  calendar in use that atmo posts to, where the role is let post once they are turned on; `done`
+ *  when it posts there already, or does now. `unchecked` when the calendar could not be checked,
+ *  with nothing changed. */
+export async function letRolePostMembersOnly(
+	writer: GroupWriter,
+	role: string,
+	hosts: SpaceHosts = writer.spaces
+): Promise<'off' | 'done' | 'unchecked'> {
+	const calendar = await readCalendarSpace(writer, hosts);
+	if (calendar.state === 'unchecked') return 'unchecked';
+	if (calendar.state !== 'ready') return 'off';
+	if (calendar.posters.includes(role)) return 'done';
+	const found = await xrpc(writer.handle, 'com.atproto.space.getSpace', {
+		query: { space: calendar.space }
+	});
+	const policy = found.policy as Record<string, unknown>;
+	const grants = Array.isArray(policy.grants) ? policy.grants : [];
+	await xrpc(writer.handle, 'com.atproto.space.updateSpace', {
+		body: {
+			space: calendar.space,
+			policy: { ...policy, grants: [...grants, { role, permissions: EVENT_WRITE_GRANT }] }
+		}
+	});
+	return 'done';
+}
+
 const RESERVED_RKEY = 'self';
 
 const SPACE_REFUSALS = {

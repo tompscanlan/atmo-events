@@ -24,6 +24,7 @@ import { oauthOrigin } from '#lib/atproto/server/origin.js';
 import { timeLimitedNetwork } from '#lib/spaces/server/other-servers.js';
 import {
 	groupAbilities,
+	GROUP_CALENDAR_POLICY_SCOPE,
 	GROUP_CALENDAR_SET_SCOPE,
 	GROUP_MANAGE_SET_SCOPE,
 	GROUP_META_READ_SCOPE,
@@ -70,16 +71,18 @@ const STATE_TTL_SECONDS = 600;
  *  roles grant no writes; image uploads only beside a write it keeps; and each of members-only
  *  events' scopes whole, each its own. Every scope for one space names the same key, since the
  *  host's approval page cannot show one space as two rows. Turning members-only events on reads
- *  the group's index of its spaces, in the members space. Of the spec's admin set, the members page
- *  gets the parts the member's roles allow, and someone whose roles manage nothing approves the
- *  same page without them. */
+ *  the group's index of its spaces, in the members space. Of the spec's admin set, the members and
+ *  settings pages get the parts the member's roles allow, and someone whose roles manage nothing
+ *  approves the same page without them. Changing the calendar's policy, which no set covers, lets
+ *  a role atmo makes post members-only events. */
 export const GROUP_SESSION_SCOPE = [
 	'atproto',
 	GROUP_META_READ_SCOPE,
 	GROUP_CALENDAR_SET_SCOPE,
 	scope.blob({ accept: ['image/*'] }),
 	...MEMBERS_ONLY_SCOPES,
-	GROUP_MANAGE_SET_SCOPE
+	GROUP_MANAGE_SET_SCOPE,
+	GROUP_CALENDAR_POLICY_SCOPE
 ].join(' ');
 
 /** A loopback client cannot have a second client_id. One client serves every group host: it finds

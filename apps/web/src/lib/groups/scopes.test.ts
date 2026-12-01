@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
 	CONFIRMED_GROUPS_SCOPE,
 	grantsRepoWrites,
+	grantsRoles,
 	grantsRoster,
 	grantsSettings,
+	GROUP_CALENDAR_POLICY_SCOPE,
 	groupAbilities,
 	linkIsUseful,
 	holdsConfirmationGrant,
@@ -50,7 +52,9 @@ describe('what a group session may do, by the scope its host granted', () => {
 			admit: false,
 			assign: false,
 			remove: false,
-			settings: false
+			settings: false,
+			makeRole: false,
+			calendarPolicy: false
 		});
 	});
 
@@ -74,7 +78,9 @@ describe('what a group session may do, by the scope its host granted', () => {
 			admit: false,
 			assign: false,
 			remove: false,
-			settings: false
+			settings: false,
+			makeRole: false,
+			calendarPolicy: false
 		});
 		expect(linkIsUseful(can)).toBe(false);
 	});
@@ -142,6 +148,22 @@ describe('what a group session may do, by the scope its host granted', () => {
 		// Another group's meta space is none of this group's.
 		const theirs = META_SET_GRANTED.map((t) => t.replace(GROUP, 'did:plc:other')).join(' ');
 		expect(grantsSettings(theirs, GROUP)).toBe(false);
+	});
+
+	it("lets an admin's session, granted the admin set and the calendar's policy, make a role and let it post members-only events", () => {
+		const policy = GROUP_CALENDAR_POLICY_SCOPE.replace('authority=self', `authority=${GROUP}`);
+		expect(grantsRoles([...ADMIN_SET_GRANTED, policy].join(' '), GROUP)).toEqual({
+			makeRole: true,
+			calendarPolicy: true
+		});
+		// Writing memberships alone makes no role, and making the calendar changes no policy.
+		const memberships = `space:org.atgrp.members?authority=${GROUP}&skey=self&collection=org.atgrp.membership&action=create`;
+		expect(grantsRoles([memberships, ...MEMBERS_ONLY].join(' '), GROUP)).toEqual({
+			makeRole: false,
+			calendarPolicy: false
+		});
+		// Another group's calendar is none of this group's.
+		expect(grantsRoles(policy.replace(GROUP, 'did:plc:other'), GROUP).calendarPolicy).toBe(false);
 	});
 
 	it('takes any read of the members space as a read of its index, which a read of a space is', () => {

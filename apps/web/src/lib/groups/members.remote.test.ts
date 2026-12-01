@@ -19,7 +19,10 @@ const mocks = vi.hoisted(() => ({
 	forgetJoinRequest: vi.fn(),
 	forgetCancelledRequest: vi.fn(),
 	isMemberAsPerson: vi.fn(),
-	resolveGroup: vi.fn()
+	resolveGroup: vi.fn(),
+	requireGroupWriter: vi.fn(),
+	readyEventPoster: vi.fn(),
+	setMemberRole: vi.fn()
 }));
 vi.mock('./server/group', () => ({ resolveGroup: mocks.resolveGroup }));
 vi.mock('./server/confirmation', () => ({
@@ -42,7 +45,13 @@ vi.mock('$app/server', () => ({
 }));
 vi.mock('#lib/private-events/server/caller.js', () => ({ callerSession: mocks.callerSession }));
 vi.mock('./server/context', () => ({
-	GROUP_NOT_FOUND: 'Group not found'
+	GROUP_NOT_FOUND: 'Group not found',
+	requireGroupWriter: mocks.requireGroupWriter
+}));
+vi.mock('./server/event-poster', () => ({ readyEventPoster: mocks.readyEventPoster }));
+vi.mock('./server/roster', async (importActual) => ({
+	RosterRefused: (await importActual<typeof import('./server/roster')>()).RosterRefused,
+	setMemberRole: mocks.setMemberRole
 }));
 vi.mock('./server/host', async (importActual) => ({
 	...(({ GroupActionRefused, OwnServerFailed }) => ({ GroupActionRefused, OwnServerFailed }))(
@@ -53,7 +62,8 @@ vi.mock('./server/host', async (importActual) => ({
 	leaveGroup: mocks.leaveGroup
 }));
 
-import { cancelJoin, confirmMember, joinGroup, leave } from './members.remote';
+import { RosterRefused } from './server/roster';
+import { cancelJoin, changeRole, confirmMember, joinGroup, leave } from './members.remote';
 
 const GROUP = 'did:plc:group';
 const ALICE = 'did:plc:alice';
@@ -332,5 +342,41 @@ describe("a person's own membership", () => {
 			await expect(run()).rejects.toMatchObject({ status: 404 });
 		}
 		expect(mocks.callerSession).not.toHaveBeenCalled();
+	});
+});
+
+describe('giving a role', () => {
+	const writer = { did: GROUP, handle: vi.fn() };
+
+	beforeEach(() => {
+		mocks.requireGroupWriter.mockResolvedValue(writer);
+		mocks.readyEventPoster.mockResolvedValue(undefined);
+		mocks.setMemberRole.mockResolvedValue(undefined);
+	});
+
+	it('gets "Event poster" ready before giving it, and only then', async () => {
+		const order: string[] = [];
+		mocks.readyEventPoster.mockImplementation(async () => void order.push('ready'));
+		mocks.setMemberRole.mockImplementation(async () => void order.push('given'));
+		const bob = 'did:plc:bob';
+		await changeRole({ groupDid: GROUP, did: bob, role: 'event-poster', holds: true });
+		expect(order).toEqual(['ready', 'given']);
+		expect(mocks.readyEventPoster).toHaveBeenCalledWith(writer);
+		expect(mocks.setMemberRole).toHaveBeenCalledWith(writer, bob, 'event-poster', true);
+		// Taking it, or giving another role, makes nothing.
+		await changeRole({ groupDid: GROUP, did: bob, role: 'event-poster', holds: false });
+		await changeRole({ groupDid: GROUP, did: bob, role: 'admin', holds: true });
+		expect(mocks.readyEventPoster).toHaveBeenCalledTimes(1);
+	});
+
+	it('gives nobody the role when it could not be got ready, and says why', async () => {
+		mocks.readyEventPoster.mockRejectedValue(new RosterRefused('calendar-unchecked'));
+		await expect(
+			changeRole({ groupDid: GROUP, did: 'did:plc:bob', role: 'event-poster', holds: true })
+		).rejects.toMatchObject({
+			status: 409,
+			body: { message: expect.stringContaining("calendar couldn't be checked") }
+		});
+		expect(mocks.setMemberRole).not.toHaveBeenCalled();
 	});
 });
