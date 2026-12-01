@@ -25,7 +25,8 @@ upstream/main (flo-bit)                   #105, #130, #131: private events, open
 ```
 
 The kit commit stands in for a kit release: the groups stack needs five atmo-kit changes that no
-release has yet (atmo-kit `integration/groups-kit` on tompscanlan's fork, packed with `pnpm pack`).
+release has yet (atmo-kit `integration/groups-kit-2` on tompscanlan's fork, kit 0.23.0 with those
+five merged, packed with `pnpm pack`).
 Drop it, and move to the release, once there is one.
 
 It is rebuilt, not merged: these commits are cherry-picked onto the groups stack's newest head.
