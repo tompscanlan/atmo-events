@@ -18,6 +18,12 @@
 //   SEED_DEVICE       act from an emulated phone, by Playwright device name, e.g. 'Pixel 7'
 //                     (unset: a desktop browser). It is still Chromium, so an Android device
 //                     is the faithful choice; the seeded pictures are drawn the same either way
+//   SEED_GROUP_HOST   the group host's address (default https://grouphost.<globe>.snowglobe.at);
+//                     groups are made there, not at atmo, and their handles are <label>.gh.<globe>...
+//   SEED_WEB_PKG      path of apps/web/package.json in an atmo checkout with node_modules: the `admit`
+//                     step takes @atcute/oauth-node-client from it
+//   SEED_RSVP_GROUPS  comma-separated group keys for the groupRsvps step (default: all)
+//   SEED_SKIP_EVENTS  event names, separated by |, that groupEvents treats as already there
 //
 // The groups' organizers act as the group only once their account server has learned of it,
 // up to 10 minutes after the group is made: a first run on a fresh globe stops at `organize`
@@ -486,6 +492,43 @@ async function ownPdsPages(page, name, done, { refuse = false } = {}) {
 			}
 		}
 		if (host === `grouphost.${DOMAIN}`) {
+			// The group host (0.8.0): its recovery page, its approval card, its way back to the app,
+			// and its sign-in dialog when it doesn't know them yet.
+			if (await page.locator('#recovery').count().catch(() => 0)) {
+				await page.click('#continue');
+				await page.locator('#recovery').waitFor({ state: 'detached', timeout: 45_000 });
+				continue;
+			}
+			const approve = page.getByRole('button', { name: /^sign it in as/i }).first();
+			if (await approve.isVisible().catch(() => false)) {
+				await page.waitForTimeout(2000);
+				await approve.click();
+				await page.waitForTimeout(1000);
+				continue;
+			}
+			const back = page.getByRole('link', { name: /go back to the app/i });
+			if (await back.isVisible().catch(() => false)) {
+				await back.click();
+				await page.waitForTimeout(1000);
+				continue;
+			}
+			const dialog = page.getByRole('dialog', { name: 'Sign in with your Atmosphere account' });
+			if (await dialog.isVisible().catch(() => false)) {
+				const h = dialog.getByRole('combobox', { name: 'Handle' });
+				await h.fill(handleOf(name));
+				await h.press('Enter');
+				await page.waitForTimeout(2500);
+				continue;
+			}
+			const signIn = page.getByRole('button', { name: /^sign in$/i }).first();
+			if (
+				(await signIn.isVisible().catch(() => false)) &&
+				(await page.getByText(/sign in first/i).count().catch(() => 0))
+			) {
+				await signIn.click();
+				await page.waitForTimeout(800);
+				continue;
+			}
 			const handle = page.locator('input[name=handle]');
 			if (await handle.isVisible().catch(() => false)) {
 				if ((await handle.inputValue()) !== handleOf(name)) await handle.fill(handleOf(name));
@@ -517,11 +560,13 @@ async function asPerson(name) {
 	const context = await newContext();
 	const page = await context.newPage();
 	await page.goto(`${ATMO}/`, { waitUntil: 'networkidle' });
-	await page.getByRole('button', { name: 'Login' }).first().click();
-	const input = page.locator('input[name=atproto-handle]');
+	await page.getByRole('button', { name: /log ?in/i }).first().click();
+	const input = page.locator('input[name=handle]');
 	await input.waitFor({ timeout: 10_000 });
 	await input.fill(handleOf(name));
 	await input.press('Enter');
+	// atmo asks which permissions to request before it sends the person to their server.
+	await page.getByRole("button", { name: /continue to log in/i }).click({ timeout: 10_000 });
 	const atmoHost = new URL(ATMO).host;
 	await page.waitForURL((u) => u.host !== atmoHost, { timeout: 20_000 });
 	await ownPdsPages(page, name, async () => new URL(page.url()).host === atmoHost);
@@ -532,11 +577,13 @@ async function asPerson(name) {
 	return context;
 }
 
+const HOST = (process.env.SEED_GROUP_HOST ?? `https://grouphost.${DOMAIN}`).replace(/\/+$/, '');
+const HOST_NAME = new URL(HOST).hostname;
+const groupHandle = (g) => `${g.label}.gh.${DOMAIN}`;
+
 /** The group's DID, if its handle at the group host answers. */
 async function groupDid(g) {
-	const res = await fetch(`https://${g.label}.gh.${DOMAIN}/.well-known/atproto-did`).catch(
-		() => null
-	);
+	const res = await fetch(`https://${groupHandle(g)}/.well-known/atproto-did`).catch(() => null);
 	if (!res?.ok) return null;
 	const text = (await res.text()).trim();
 	return text.startsWith('did:') ? text : null;
@@ -544,6 +591,17 @@ async function groupDid(g) {
 
 const groupDids = {};
 
+/** Service auth for the group host, from the person's own PDS. */
+async function hostToken(name, lxm) {
+	const r = await xrpc('com.atproto.server.getServiceAuth', {
+		query: { aud: `did:web:${HOST_NAME}`, lxm },
+		token: await session(name)
+	});
+	return r.token;
+}
+
+/** The group host's createGroup, as the organizer's PDS vouches for it (group host 0.8.0 moved
+ *  group creation off atmo). Rules and the picture are not set here. */
 async function groups() {
 	for (const g of GROUPS) {
 		const known = await groupDid(g);
@@ -552,46 +610,22 @@ async function groups() {
 			log(`  ${g.name}: exists (${known})`);
 			continue;
 		}
-		const context = await asPerson(g.organizer);
-		const page = await context.newPage();
-		await page.goto(`${ATMO}/groups/create`, { waitUntil: 'networkidle' });
-		await page.fill('#group-name', g.name);
-		const avatar = await picture({ text: g.name[0], color: g.color }, { width: 400, height: 400 });
-		await page.setInputFiles('#group-avatar', {
-			name: 'avatar.png',
-			mimeType: 'image/png',
-			buffer: avatar.png
+		const token = await hostToken(g.organizer, 'org.atgrp.internal.createGroup');
+		const res = await fetch(`${HOST}/xrpc/org.atgrp.internal.createGroup`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+			body: JSON.stringify({
+				handle: groupHandle(g),
+				displayName: g.name,
+				description: g.description,
+				joinPolicy: g.approval ? 'approval' : 'open',
+				metaPublicRead: g.visibility === 'public'
+			})
 		});
-		await page.fill('#group-description', g.description);
-		await page.fill('#group-rules', g.rules);
-		await page.selectOption('#group-visibility', g.visibility);
-		if (g.visibility === 'public') {
-			await page.locator('input[name=requireApproval]').setChecked(g.approval);
-		}
-		await shot(page, `create-${g.key}`);
-		await page.getByRole('button', { name: 'Create group' }).click();
-		const atmoHost = new URL(ATMO).host;
-		await page.waitForURL((u) => u.host !== atmoHost, { timeout: 30_000 });
-		await page.waitForSelector('input[name=handle]', { timeout: 30_000 });
-		await page.fill('input[name=label]', g.label);
-		await page.fill('input[name=handle]', handleOf(g.organizer));
-		await shot(page, `host-${g.key}`);
-		await page.click('button');
-		await ownPdsPages(
-			page,
-			g.organizer,
-			async () =>
-				new URL(page.url()).host === atmoHost &&
-				/^\/groups\/did:/.test(new URL(page.url()).pathname)
-		);
-		await page.waitForLoadState('networkidle');
-		await shot(page, `made-${g.key}`);
-		const made = decodeURIComponent(new URL(page.url()).pathname.split('/')[2]);
-		groupDids[g.key] = made;
-		log(
-			`  ${g.name}: made by ${g.organizer} (${made}, ${g.visibility}${g.approval ? ', approval' : ', open'})`
-		);
-		await page.close();
+		const text = await res.text();
+		if (!res.ok) throw new Error(`createGroup ${groupHandle(g)}: ${res.status} ${text.slice(0, 300)}`);
+		groupDids[g.key] = JSON.parse(text).did;
+		log(`  ${g.name}: made by ${g.organizer} (${groupDids[g.key]}, ${g.visibility}${g.approval ? ', approval' : ', open'})`);
 	}
 }
 
@@ -619,8 +653,8 @@ async function groupPage(name, g, path = '') {
 async function joins() {
 	for (const [who, g] of JOINS) {
 		const page = await groupPage(who, g);
-		const leave = page.getByRole('button', { name: 'Leave group' });
-		const withdraw = page.getByRole('button', { name: 'Withdraw request' });
+		const leave = page.getByRole('button', { name: /^(Leave group|Your membership)/ });
+		const withdraw = page.getByRole('button', { name: /^(Withdraw request|Cancel request)$/ });
 		if (
 			(await leave.isVisible().catch(() => false)) ||
 			(await withdraw.isVisible().catch(() => false))
@@ -629,20 +663,38 @@ async function joins() {
 			await page.close();
 			continue;
 		}
-		const button = page.getByRole('button', { name: /^(Join|Request to join)$/ });
-		await button.click();
+		const button = page.getByRole('button', { name: /^(Join|Join this group|Ask to join|Request to join)$/ });
+		if (!(await button.first().isVisible().catch(() => false))) {
+			await shot(page, `join-nobutton-${who}-${g}`);
+			throw new Error(`${who} in ${g}: no join button. Page says: ${(await page.locator('main').innerText()).slice(0, 600)}`);
+		}
+		// Up to three presses: an approval group opens a box for a message first, their account server
+		// may ask for the group permissions, and the last press sends the request.
+		const atmoHostName = new URL(ATMO).host;
+		const settled = /member of this group now|Your membership|Request sent|Cancel request/i;
+		for (let press = 0; press < 4; press++) {
+			const b = page.getByRole('button', { name: /^(Join|Join this group|Ask to join|Request to join)$/ }).last();
+			if (!(await b.isVisible().catch(() => false))) break;
+			await b.click();
+			await page.waitForTimeout(2500);
+			if (new URL(page.url()).host !== atmoHostName) {
+				await ownPdsPages(page, who, async () => new URL(page.url()).host === atmoHostName);
+				await page.waitForLoadState('networkidle');
+			}
+			if (settled.test(await page.locator('main').innerText())) break;
+		}
 		await page
 			.waitForFunction(
-				() => /Leave group|Withdraw request|pending|requested/i.test(document.body.innerText),
+				() => /member of this group now|Your membership|Request sent|Cancel request/i.test(document.body.innerText),
 				null,
 				{ timeout: 20_000 }
 			)
 			.catch(() => {});
 		await page.waitForLoadState('networkidle');
 		const text = await page.locator('main').innerText();
-		const outcome = /Leave group/.test(text)
+		const outcome = /member of this group now|Your membership/.test(text)
 			? 'joined'
-			: /Withdraw request|pending|requested/i.test(text)
+			: /Request sent|Cancel request/i.test(text)
 				? 'asked'
 				: 'unclear';
 		if (outcome === 'unclear') await shot(page, `join-${who}-${g}`);
@@ -658,7 +710,7 @@ async function withAccess(name, g, path = '') {
 	// The offer is on the group's own page, whatever page is wanted after.
 	let page = await groupPage(name, g);
 	const again = page.getByRole('button', {
-		name: /^(Sign in again|Link your access|Reconnect your access)$/
+		name: /^(Sign in again|Link your access|Reconnect your access|Allow joining groups)$/
 	});
 	if (
 		!(await again
@@ -696,10 +748,7 @@ const APPROVALS = [
 	['books', 'eli']
 ];
 /** The private group's members come in only this way: its organizer adds them. */
-const ADDS = [
-	['board', 'fay', 'member'],
-	['board', 'gus', 'member']
-];
+const ADDS = [];
 /** Role changes after joining. */
 const ROLES = [['runners', 'dara', 'admin']];
 
@@ -714,62 +763,72 @@ async function memberRole(page, who) {
 	return form.locator('select[name=role]').inputValue();
 }
 
+/** The members page as the organizer sees it, after approving atmo at the group host when the
+ *  page asks (their roles may manage members, but atmo needs the host's approval to do it). */
+async function membersPage(name, g) {
+	const atmoHost = new URL(ATMO).host;
+	let page = await withAccess(name, g, '/members');
+	const allow = page.getByRole('button', { name: /^Allow joining groups$/ });
+	if (await allow.isVisible().catch(() => false)) {
+		await allow.click();
+		await page.waitForURL((u) => u.host !== atmoHost, { timeout: 20_000 });
+		await ownPdsPages(page, name, async () => new URL(page.url()).host === atmoHost);
+		await page.waitForLoadState('networkidle');
+		if (!new URL(page.url()).pathname.endsWith('/members'))
+			await page.goto(`${ATMO}/groups/${groupDids[g]}/members`, { waitUntil: 'networkidle' });
+		log(`  ${name} allowed atmo to act in groups for ${g}`);
+	}
+	const approve = page.getByRole('button', { name: /^(Approve at |Approve again$)/ });
+	if (await approve.first().isVisible().catch(() => false)) {
+		await approve.first().click();
+		await page.waitForURL((u) => u.host !== atmoHost, { timeout: 20_000 });
+		await ownPdsPages(page, name, async () => {
+			const u = new URL(page.url());
+			return u.host === atmoHost && u.pathname.endsWith('/members');
+		});
+		await page.waitForLoadState('networkidle');
+		log(`  ${name} approved atmo at the group host for ${g}`);
+	}
+	return page;
+}
+const rowOf = (page, listName, who) =>
+	page.getByRole('list', { name: listName }).getByRole('listitem').filter({ hasText: new RegExp(who, 'i') });
+
 async function organize() {
 	for (const [g, who] of APPROVALS) {
-		const page = await withAccess(organizerOf(g), g, '/members');
-		const form = page.locator(`form:has(input[name=member][value="${did(who)}"])`).filter({
-			has: page.getByRole('button', { name: 'Approve' })
-		});
-		if (!(await form.count())) {
-			log(
-				`  ${g}: no request from ${who} to approve${(await memberRole(page, who)) ? ' (already a member)' : ''}`
-			);
+		const page = await membersPage(organizerOf(g), g);
+		const row = rowOf(page, 'Asking to join', who);
+		if (!(await row.count())) {
+			const member = await rowOf(page, 'Members', who).count();
+			log(`  ${g}: no request from ${who} to approve${member ? ' (already a member)' : ''}`);
+			if (!member) await shot(page, `approve-${who}-${g}`);
 			await page.close();
 			continue;
 		}
-		await form.getByRole('button', { name: 'Approve' }).click();
-		await form.waitFor({ state: 'detached', timeout: 20_000 }).catch(() => {});
+		await row.getByRole('button', { name: 'Approve' }).click();
+		await row.waitFor({ state: 'detached', timeout: 20_000 }).catch(() => {});
 		log(`  ${g}: ${organizerOf(g)} approved ${who}`);
 		await page.close();
 	}
-	for (const [g, who, role] of ADDS) {
-		const page = await withAccess(organizerOf(g), g, '/members');
-		if (await memberRole(page, who)) {
-			log(`  ${g}: ${who} already a member`);
-			await page.close();
-			continue;
-		}
-		await page.fill('#add-actor', handleOf(who));
-		await page.selectOption('#add-role', role);
-		await page.getByRole('button', { name: 'Add', exact: true }).click();
-		await page
-			.locator(`form:has(input[name=did][value="${did(who)}"])`)
-			.first()
-			.waitFor({ timeout: 20_000 })
-			.catch(() => {});
-		const now = await memberRole(page, who);
-		if (!now) await shot(page, `add-${who}-${g}`);
-		log(`  ${g}: ${organizerOf(g)} added ${who}${now ? ` as ${now}` : ' (not shown yet)'}`);
-		await page.close();
-	}
+	for (const [g, who, role] of ADDS) throw new Error(`ADDS is not supported any more (${who} in ${g} as ${role})`);
 	for (const [g, who, role] of ROLES) {
-		const page = await withAccess(organizerOf(g), g, '/members');
-		const was = await memberRole(page, who);
-		if (was === role) {
+		const page = await membersPage(organizerOf(g), g);
+		const row = rowOf(page, 'Members', who);
+		if (!(await row.count())) throw new Error(`${who} is not a member of ${g} to give a role`);
+		if (await row.getByText(new RegExp(`^${role}$`, 'i')).count()) {
 			log(`  ${g}: ${who} already ${role}`);
 			await page.close();
 			continue;
 		}
-		if (!was) throw new Error(`${who} is not a member of ${g} to give a role`);
-		const form = page.locator(
-			`form:has(input[name=did][value="${did(who)}"]):has(select[name=role])`
-		);
-		await form.locator('select[name=role]').selectOption(role);
-		await form.getByRole('button', { name: 'Set role' }).click();
+		await row.getByRole('button', { name: /^Roles/ }).click();
+		const dialog = page.getByRole('dialog', { name: /^Roles for/ });
+		await dialog.getByRole('checkbox', { name: new RegExp(`^${role}$`, 'i') }).click();
 		await page.waitForLoadState('networkidle');
 		await page.waitForTimeout(1500);
 		await page.reload({ waitUntil: 'networkidle' });
-		log(`  ${g}: ${who} ${was} -> ${(await memberRole(page, who)) ?? 'unknown'}`);
+		const now = await rowOf(page, 'Members', who).getByText(new RegExp(`^${role}$`, 'i')).count();
+		if (!now) await shot(page, `role-${who}-${g}`);
+		log(`  ${g}: ${who} -> ${role}${now ? '' : ' (not shown yet)'}`);
 		await page.close();
 	}
 }
@@ -914,21 +973,41 @@ async function setPicker(page, n, { d, date, hour12, period }) {
 		await backdrop.click({ position: { x: 5, y: 5 } });
 }
 
+/** Names of the group's events already there: its public ones from its own record list at the group
+ *  host, and what its page shows the person (members-only ones are not in the public list). The
+ *  old check read a group `/events` page that atmo no longer has, so it never saw anything. */
 async function groupEventNames(name, g) {
-	const page = await withAccess(name, g, '/events');
+	const did = groupDids[g] ?? (await groupDid(GROUPS.find((x) => x.key === g)));
+	const res = await fetch(
+		`${HOST}/xrpc/com.atproto.repo.listRecords?${new URLSearchParams({ repo: did, collection: 'community.lexicon.calendar.event', limit: '100' })}`
+	);
+	if (!res.ok) throw new Error(`cannot list ${g}'s events at the host: ${res.status}`);
+	const names = (await res.json()).records.map((r) => r.value?.name ?? '').join('\n');
+	const page = await groupPage(name, g);
 	const text = await page.locator('main').innerText();
 	await page.close();
-	return text;
+	const skip = (process.env.SEED_SKIP_EVENTS ?? '').split('|').filter(Boolean).join('\n');
+	return `${names}\n${text}\n${skip}`;
 }
 
 async function fillEvent(page, e) {
-	await page.locator(`#placement-${e.placement}`).check();
+	const choice = page.getByRole('radio', {
+		name: e.placement === 'members' ? 'Members only' : 'Public',
+		exact: true
+	});
+	if ((await choice.count()) && (await choice.getAttribute('aria-checked')) !== 'true')
+		await choice.click();
 	await page.locator('div[contenteditable=true]:not([data-segment])').first().click();
 	await page.keyboard.type(e.name);
 	await page.locator(`button[data-value=${e.mode}]`).click();
-	await setPicker(page, 0, when(e.days, e.hour));
-	await setPicker(page, 1, when(e.days, e.hour + 2));
-	await page.locator('textarea').first().fill(e.description);
+	// The date picker takes the arrow keys (as the local seed does); the time stays at the editor's default.
+	await page.getByRole('button', { name: /^start date/i }).click();
+	if (e.days >= 0) for (let i = 0; i <= e.days; i++) await page.keyboard.press('ArrowRight');
+	else for (let i = 0; i < -e.days; i++) await page.keyboard.press('ArrowLeft');
+	await page.keyboard.press('Enter');
+	// About is a second rich-text field now, not a textarea.
+	await page.locator('div[contenteditable=true]:not([data-segment])').nth(1).click();
+	await page.keyboard.type(e.description);
 	if (e.image) {
 		const pic = await picture(e.image);
 		await page.setInputFiles('input[type=file]', {
@@ -940,12 +1019,88 @@ async function fillEvent(page, e) {
 	}
 }
 
+const postingOk = new Set();
+/** A person posts events as a group only after approving atmo to, at the group host, from the
+ *  group's page ("Approve posting"). The founder's first sign-in carries it; a co-admin does it once. */
+async function ensurePosting(who, g) {
+	const k = `${who}:${g}`;
+	if (postingOk.has(k)) return;
+	const atmoHost = new URL(ATMO).host;
+	// A private group is a 404 until their sign-in carries the group grant; /groups offers it.
+	{
+		const gp = await (await asPerson(who)).newPage();
+		await gp.goto(`${ATMO}/groups`, { waitUntil: 'networkidle' });
+		const allow = gp.getByRole('button', { name: /^Allow joining groups$/ });
+		if (await allow.isVisible().catch(() => false)) {
+			await allow.click();
+			await gp.waitForURL((u) => u.host !== atmoHost, { timeout: 20_000 });
+			await ownPdsPages(gp, who, async () => new URL(gp.url()).host === atmoHost);
+			await gp.waitForLoadState('networkidle');
+			log(`  ${who} allowed atmo to act in groups`);
+		}
+		await gp.close();
+	}
+	let page = await withAccess(who, g);
+	// A member whose sign-in lacks the group grant sees "Join this group": pressing it only fetches the grant.
+	const grant = page.getByRole('button', { name: /^Join this group$/ });
+	if (await grant.isVisible().catch(() => false)) {
+		await grant.click();
+		await page.waitForURL((u) => u.host !== atmoHost, { timeout: 20_000 }).catch(() => {});
+		await ownPdsPages(page, who, async () => new URL(page.url()).host === atmoHost);
+		await page.waitForLoadState('networkidle');
+		log(`  ${who} gave atmo the group grant for ${g}`);
+	}
+	const approve = page.getByRole('button', { name: /^approve posting$/i }).or(page.getByRole('link', { name: /^approve posting$/i }));
+	await approve.first().waitFor({ timeout: 6000 }).catch(() => {});
+	if (await approve.first().isVisible().catch(() => false)) {
+		await approve.first().click();
+		await page.waitForURL((u) => u.host !== atmoHost, { timeout: 20_000 });
+		await ownPdsPages(page, who, async () => new URL(page.url()).host === atmoHost);
+		await page.waitForLoadState('networkidle');
+		log(`  ${who} approved atmo to post for ${g}`);
+	} else {
+		await shot(page, `posting-${who}-${g}`);
+		log(`  ${who} on ${g}: no 'Approve posting' offered; page says: ${(await page.locator('main').innerText()).replace(/\s+/g, ' ').slice(-300)}`);
+	}
+	postingOk.add(k);
+	await page.close();
+}
+
+const membersOnlyOn = new Set();
+/** From the group's page, as an admin with a posting approval: turns members-only events on, which
+ *  makes the group's calendar at the host and asks the admin to approve once more. */
+async function turnOnMembersOnly(who, g) {
+	if (membersOnlyOn.has(g)) return;
+	const atmoHost = new URL(ATMO).host;
+	const page = await groupPage(who, g);
+	const tools = page.getByRole('button', { name: /^posting tools/i });
+	if (await tools.count()) await tools.first().click();
+	const turnOn = page.getByRole('button', { name: /^turn on members-only events$/i });
+	if (await turnOn.isVisible().catch(() => false)) {
+		await turnOn.click();
+		if (await page.waitForURL((u) => u.host !== atmoHost, { timeout: 30_000 }).then(() => true).catch(() => false))
+			await ownPdsPages(page, who, async () => new URL(page.url()).host === atmoHost);
+		await page.waitForLoadState('networkidle');
+		const on = await page.getByText(/members-only events are on for/i).first()
+			.waitFor({ timeout: 20_000 }).then(() => true).catch(() => false);
+		if (!on) {
+			await shot(page, `members-only-${g}`);
+			throw new Error(`${g}: members-only events did not turn on`);
+		}
+		log(`  ${who} turned members-only events on for ${g}`);
+	}
+	membersOnlyOn.add(g);
+	await page.close();
+}
+
 async function groupEvents() {
 	for (const e of GROUP_EVENTS) {
 		if ((await groupEventNames(e.by, e.group)).includes(e.name)) {
 			log(`  ${e.group}: ${e.name} already there`);
 			continue;
 		}
+		await ensurePosting(e.by, e.group);
+		if (e.placement === 'members') await turnOnMembersOnly(e.by, e.group);
 		const page = await withAccess(e.by, e.group, '/events/new');
 		try {
 			await fillEvent(page, e);
@@ -1021,14 +1176,41 @@ const STATUS_SHOWN = { going: /^You're going/i, interested: /^You're interested/
 async function groupRsvps() {
 	for (const [who, g, name, status] of GROUP_RSVPS) {
 		const spec = GROUP_EVENTS.find((e) => e.group === g && e.name === name);
-		if (status === 'notgoing' || spec.days < 0) {
+		const only = (process.env.SEED_RSVP_GROUPS ?? '').split(',').filter(Boolean);
+		if (only.length && !only.includes(g)) continue;
+		// Public events are RSVPed through the person's own repo; only members-only ones need atmo's page.
+		if (status === 'notgoing' || spec.days < 0 || spec.placement !== 'members') {
 			const ev = (await publicGroupEvents(g)).find((r) => r.value.name === name);
 			if (!ev) throw new Error(`${name} is not in ${g}'s public repo`);
 			const changed = await publicRsvp(who, ev.uri, status, ev);
 			log(`  ${who} ${status} at ${name}${changed ? '' : ' (already)'}`);
 			continue;
 		}
-		const list = await withAccess(who, g, '/events');
+		{
+			const atmoHostName = new URL(ATMO).host;
+			const gp = await (await asPerson(who)).newPage();
+			await gp.goto(`${ATMO}/groups`, { waitUntil: 'networkidle' });
+			const allow = gp.getByRole('button', { name: /^Allow joining groups$/ });
+			if (await allow.isVisible().catch(() => false)) {
+				await allow.click();
+				await gp.waitForURL((u) => u.host !== atmoHostName, { timeout: 20_000 });
+				await ownPdsPages(gp, who, async () => new URL(gp.url()).host === atmoHostName);
+				await gp.waitForLoadState('networkidle');
+				log(`  ${who} allowed atmo to act in groups`);
+			}
+			await gp.close();
+		}
+		const list = await withAccess(who, g);
+		// Private and members-only things show only once their sign-in carries the group grant.
+		const grant = list.getByRole('button', { name: /^Join this group$/ });
+		if (await grant.isVisible().catch(() => false)) {
+			const atmoHostName = new URL(ATMO).host;
+			await grant.click();
+			await list.waitForURL((u) => u.host !== atmoHostName, { timeout: 20_000 }).catch(() => {});
+			await ownPdsPages(list, who, async () => new URL(list.url()).host === atmoHostName);
+			await list.waitForLoadState('networkidle');
+			log(`  ${who} gave atmo the group grant for ${g}`);
+		}
 		const link = list.getByRole('link', { name }).first();
 		if (!(await link.count())) {
 			await shot(list, `rsvp-nolink-${who}`);
@@ -1090,6 +1272,97 @@ async function groupRsvps() {
 	}
 }
 
+/** The private group's members come in only through its admin: a membership record in the group's
+ *  members space, written as the group by a session of the seed's own (OAuth as the group, which its
+ *  admin approves once at the host). Needs SEED_WEB_PKG: the path of apps/web/package.json in an atmo
+ *  checkout with node_modules (for @atcute/oauth-node-client). */
+const ADMITS = [
+	['board', 'fay'],
+	['board', 'gus']
+];
+const ADMIN_SCOPE = 'atproto include:org.atgrp.authManageAdmin include:org.atgrp.authManageMembers';
+
+async function admit() {
+	const { createRequire } = await import('node:module');
+	const http = await import('node:http');
+	const require = createRequire(pathToFileURL(need('SEED_WEB_PKG')));
+	const { OAuthClient, MemoryStore } = require('@atcute/oauth-node-client');
+	const {
+		CompositeDidDocumentResolver,
+		LocalActorResolver,
+		PlcDidDocumentResolver,
+		WebDidDocumentResolver,
+		WellKnownHandleResolver
+	} = require('@atcute/identity-resolver');
+	const PLC = (process.env.SEED_PLC ?? `https://plc.${DOMAIN}`).replace(/\/+$/, '');
+	const CB_PORT = Number(process.env.SEED_CB_PORT ?? 29441);
+	// A membership admits someone who has asked to join, and atmo can't show these people a private
+	// group to ask from, so each asks at the host, as their own PDS vouches for them.
+	for (const [g, who] of ADMITS) {
+		const gdid = groupDids[g] ?? (await groupDid(GROUPS.find((x) => x.key === g)));
+		const token = await hostToken(who, 'org.atgrp.requestJoin');
+		const res = await fetch(`${HOST}/xrpc/org.atgrp.requestJoin`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+			body: JSON.stringify({ group: gdid })
+		});
+		const body = await res.text();
+		if (!res.ok && !/already|member/i.test(body)) throw new Error(`${who} asking to join ${g}: ${res.status} ${body.slice(0, 300)}`);
+		log(`  ${who} asked to join ${g} at the host: ${res.ok ? body.slice(0, 60) : 'already in'}`);
+	}
+	const groupsToDo = [...new Set(ADMITS.map(([g]) => g))];
+	for (const g of groupsToDo) {
+		const gdid = groupDids[g] ?? (await groupDid(GROUPS.find((x) => x.key === g)));
+		if (!gdid) throw new Error(`group ${g} is not made yet`);
+		const organizer = organizerOf(g);
+		const app = new OAuthClient({
+			metadata: { redirect_uris: [`http://127.0.0.1:${CB_PORT}/cb`], scope: ADMIN_SCOPE },
+			actorResolver: new LocalActorResolver({
+				handleResolver: new WellKnownHandleResolver(),
+				didDocumentResolver: new CompositeDidDocumentResolver({
+					methods: { plc: new PlcDidDocumentResolver({ apiUrl: PLC }), web: new WebDidDocumentResolver() }
+				})
+			}),
+			stores: { sessions: new MemoryStore(), states: new MemoryStore({ ttl: 600_000 }) }
+		});
+		const { url } = await app.authorize({ target: { type: 'account', identifier: gdid }, scope: ADMIN_SCOPE });
+		let cb = null;
+		const server = http.createServer((rq, rs) => {
+			cb = new URL(rq.url, `http://127.0.0.1:${CB_PORT}`);
+			rs.end('ok');
+		});
+		await new Promise((resolve, reject) => {
+			server.once('error', reject);
+			server.listen(CB_PORT, '127.0.0.1', resolve);
+		});
+		const page = await (await asPerson(organizer)).newPage();
+		try {
+			await page.goto(url.toString(), { waitUntil: 'load', timeout: 60_000 });
+			await ownPdsPages(page, organizer, async () => cb !== null);
+		} finally {
+			await new Promise((r) => server.close(r));
+		}
+		await page.close();
+		const { session } = await app.callback(cb.searchParams);
+		for (const [gg, who] of ADMITS.filter(([x]) => x === g)) {
+			const res = await session.handle('/xrpc/com.atproto.space.createRecord', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({
+					space: `at:space/${gdid}/org.atgrp.members/self`,
+					repo: gdid,
+					collection: 'org.atgrp.membership',
+					rkey: did(who),
+					record: { $type: 'org.atgrp.membership', roles: ['member'], createdAt: new Date().toISOString() }
+				})
+			});
+			const body = await res.text();
+			if (!res.ok && !/exist|already|conflict/i.test(body)) throw new Error(`admitting ${who} to ${gg}: ${res.status} ${body.slice(0, 300)}`);
+			log(`  ${organizer} admitted ${who} to ${gg} at the host${res.ok ? '' : ' (already there)'}`);
+		}
+	}
+}
+
 const STEPS = {
 	people,
 	profiles,
@@ -1098,6 +1371,7 @@ const STEPS = {
 	groups,
 	joins,
 	organize,
+	admit,
 	groupEvents,
 	groupRsvps
 };
@@ -1117,6 +1391,8 @@ export {
 	handleOf,
 	log,
 	memberRole,
+	membersPage,
+	rowOf,
 	newContext,
 	ownPdsPages,
 	session,

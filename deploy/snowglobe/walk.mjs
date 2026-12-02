@@ -28,6 +28,8 @@ import {
 	groupPage,
 	handleOf,
 	log,
+	membersPage,
+	rowOf,
 	newContext,
 	ownPdsPages,
 	shot,
@@ -62,16 +64,18 @@ async function w1() {
 	const page = await context.newPage();
 	try {
 		await page.goto(`${ATMO}/`, { waitUntil: 'networkidle' });
-		await page.getByRole('button', { name: 'Login' }).first().click();
-		const input = page.locator('input[name=atproto-handle]');
+		await page.getByRole('button', { name: /log ?in/i }).first().click();
+		const input = page.locator('input[name=handle]');
 		await input.waitFor({ timeout: 10_000 });
 		await input.fill(handleOf('jojo'));
 		await input.press('Enter');
+		// atmo asks which permissions to request before it sends the person to their server.
+		await page.getByRole("button", { name: /continue to log in/i }).click({ timeout: 10_000 });
 		await page.waitForURL((u) => u.host !== atmoHost, { timeout: 20_000 });
 		await ownPdsPages(page, 'jojo', async () => onAtmo(page), { refuse: true });
 		await page.waitForLoadState('networkidle');
 		const loginShown = await page
-			.getByRole('button', { name: 'Login' })
+			.getByRole('button', { name: /log ?in/i })
 			.first()
 			.isVisible()
 			.catch(() => false);
@@ -125,21 +129,12 @@ async function w2() {
 	}
 }
 
-/** jojo's standing on a group page, by the buttons it offers. */
+/** jojo's standing on a group page, by what it offers. */
 async function standing(page) {
-	for (const [name, state] of [
-		['Leave group', 'member'],
-		['Withdraw request', 'waiting'],
-		['Request to join', 'outside']
-	]) {
-		if (
-			await page
-				.getByRole('button', { name })
-				.isVisible()
-				.catch(() => false)
-		)
-			return state;
-	}
+	const seen = (role, name) => page.getByRole(role, { name }).first().isVisible().catch(() => false);
+	if (await seen('button', /^Your membership/)) return 'member';
+	if (await seen('button', /^(Withdraw request|Cancel request)$/)) return 'waiting';
+	if (await seen('button', /^(Join|Join this group|Ask to join|Request to join)$/)) return 'outside';
 	return 'unclear';
 }
 
@@ -164,24 +159,26 @@ async function w3() {
 		const before = await standing(page);
 		seen.push(`before ${before}`);
 		if (before !== 'outside') throw new Error(`jojo is already ${before} in ${g}`);
-		await page.getByRole('button', { name: 'Request to join' }).click();
-		// A join can come back through the account server to pick up the group's grant.
-		await page
-			.waitForURL((u) => u.host !== atmoHost, { timeout: 5_000 })
-			.then(() => ownPdsPages(page, 'jojo', async () => onAtmo(page)))
-			.catch(() => {});
+		// Up to four presses: a message box first, the account server's grant, then the send.
+		for (let press = 0; press < 4; press++) {
+			const b = page.getByRole('button', { name: /^(Join|Join this group|Ask to join|Request to join)$/ }).last();
+			if (!(await b.isVisible().catch(() => false))) break;
+			await b.click();
+			await page.waitForTimeout(2500);
+			if (!onAtmo(page)) await ownPdsPages(page, 'jojo', async () => onAtmo(page));
+			await page.waitForLoadState('networkidle');
+			if ((await standing(page)) !== 'outside') break;
+		}
 		const asked = await waitStanding(page, 'waiting');
 		seen.push(`asked ${asked}`);
 
-		const members = await withAccess(organizer, g, '/members');
-		const form = members
-			.locator(`form:has(input[name=member][value="${didOf('jojo')}"])`)
-			.filter({ has: members.getByRole('button', { name: 'Approve' }) });
-		const listed = (await form.count()) > 0;
+		const members = await membersPage(organizer, g);
+		const row = rowOf(members, 'Asking to join', 'jojo');
+		const listed = (await row.count()) > 0;
 		seen.push(`listed for ${organizer} ${listed}`);
 		if (listed) {
-			await form.getByRole('button', { name: 'Approve' }).click();
-			await form.waitFor({ state: 'detached', timeout: 20_000 }).catch(() => {});
+			await row.getByRole('button', { name: 'Approve' }).click();
+			await row.waitFor({ state: 'detached', timeout: 20_000 }).catch(() => {});
 		}
 		await members.close();
 
@@ -199,11 +196,15 @@ async function w3() {
 		// Put jojo back outside the group, whatever got done.
 		if (page) {
 			const now = await standing(page);
-			const undo = { member: 'Leave group', waiting: 'Withdraw request' }[now];
-			if (undo) {
-				await page.getByRole('button', { name: undo }).click();
-				log(`  w3 undo: ${undo} -> ${await waitStanding(page, 'outside')}`);
+			if (now === 'waiting') {
+				await page.getByRole('button', { name: /^(Withdraw request|Cancel request)$/ }).first().click();
+			} else if (now === 'member') {
+				await page.getByRole('button', { name: /^Your membership/ }).click();
+				await page.getByRole('button', { name: 'Leave group' }).click();
+				const confirm = page.getByRole('dialog').getByRole('button', { name: /leave/i }).last();
+				if (await confirm.isVisible({ timeout: 3000 }).catch(() => false)) await confirm.click();
 			}
+			if (now === 'waiting' || now === 'member') log(`  w3 undo from ${now} -> ${await waitStanding(page, 'outside')}`);
 			await page.close();
 		}
 	}
@@ -211,7 +212,7 @@ async function w3() {
 
 try {
 	await w1();
-	await w2();
+	// w2 (a denied group create at atmo's form) is gone: atmo no longer creates groups.
 	await w3();
 } finally {
 	await closeBrowser();
