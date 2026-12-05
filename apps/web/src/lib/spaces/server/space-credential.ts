@@ -6,7 +6,7 @@ import type { Did } from '@atcute/lexicons';
 import { P256Keypair } from '@atproto/crypto';
 import { createSpaceSigHeaders } from '@atproto/space';
 import { createActorResolver, createDidDocumentResolver } from '@svelte-atproto/oauth/network';
-import { spaceRecordUri } from '../uri';
+import { parseSpaceUri, spaceRecordUri } from '../uri';
 import { fetchOtherServer, timeLimitedNetwork } from './other-servers';
 import { answerError, readXrpc, type XrpcHandle } from './xrpc';
 import { MAC_REQUEST_HEADER, recordCid, recordMacCheck } from './space-mac';
@@ -110,9 +110,11 @@ export function clearSpaceLookups() {
 	resolved.clear();
 }
 
+/** The DID that is a space's authority, from its URI: `at:space/<did>/<type>/<skey>`, as the
+ *  permissioned data proposal writes it. */
 export function spaceAuthority(space: string): string {
-	const did = space.startsWith('at://') ? space.slice('at://'.length).split('/')[0] : '';
-	if (!did.startsWith('did:')) throw new Error(`not a space URI: ${space}`);
+	const did = parseSpaceUri(space)?.authority;
+	if (!did) throw new Error(`not a space URI: ${space}`);
 	return did;
 }
 

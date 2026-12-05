@@ -7,6 +7,7 @@ import {
 	exchangeSpaceCredential,
 	isSpaceAccessDenied,
 	SpaceAccessDenied,
+	spaceAuthority,
 	type SpaceHolder,
 	type SpaceHosts
 } from './space-credential';
@@ -108,7 +109,7 @@ function network(options: {
 	blob?: () => Response;
 }) {
 	const delegations: string[] = [];
-	const exchanges: { headers: Headers; body: ExchangeBody }[] = [];
+	const exchanges: { url: URL; headers: Headers; body: ExchangeBody }[] = [];
 	const reads: { url: URL; headers: Headers }[] = [];
 	const listed: URL[] = [];
 	const blobs: { url: URL; headers: Headers }[] = [];
@@ -127,7 +128,7 @@ function network(options: {
 		const headers = new Headers(init?.headers);
 		if (url.pathname === '/xrpc/com.atproto.space.authorizeSpaceSync') {
 			const body = JSON.parse(String(init?.body)) as ExchangeBody;
-			exchanges.push({ headers, body });
+			exchanges.push({ url, headers, body });
 			const refused = options.exchange?.();
 			if (refused) return refused;
 			const issuedTo = /^delegation-(did:[^-]+)-/.exec(String(body.delegationToken))?.[1];
@@ -255,6 +256,50 @@ describe('a read with a credential', () => {
 		expect(read.headers.get('accept-signature')).toMatch(
 			/^mac=\("atproto-space-record";sf\);keyid="did:key:zDn[1-9A-HJ-NP-Za-km-z]+";tag="atproto-space-record"$/
 		);
+	});
+});
+
+describe('the authority of a space', () => {
+	it('is the DID a URI in the at:space/ form names', () => {
+		expect(spaceAuthority(`at:space/${GROUP_DID}/org.atgrp.meta/self`)).toBe(GROUP_DID);
+	});
+
+	// What makes a space URI is the parser's (../uri.test.ts); one it does not read has no authority.
+	it.each([
+		'did:plc:jcwgw6fcnb5vyoid7nz7sl26',
+		`at://${GROUP_DID}/space/org.atgrp.meta/self`,
+		'at:space/knit.example/org.atgrp.meta/self'
+	])('is no authority for %j', (uri) => {
+		expect(() => spaceAuthority(uri)).toThrow('not a space URI');
+	});
+
+	it('reads a space named the at:space/ way from its authority, with the record’s own URI', async () => {
+		const net = network({});
+		const space = `at:space/${GROUP_DID}/org.atgrp.meta/self`;
+		const BOB_HOST = 'https://bob.pds.test';
+		const asked: string[] = [];
+		const at: SpaceHosts = {
+			...hosts,
+			repoHost: async (did) => {
+				asked.push(did);
+				return did === BOB ? BOB_HOST : GROUP_HOST;
+			}
+		};
+		// A repo other than the authority, so each is asked for what is its own.
+		const read = { space, repo: BOB, collection: 'org.atgrp.about', rkey: 'self' };
+		expect(await credentialSpaceReader(net.holder, at).get(read)).toMatchObject({
+			uri: `${space}/${BOB}/org.atgrp.about/self`,
+			value: { n: 1 }
+		});
+		expect([...asked].sort()).toEqual([BOB, GROUP_DID].sort());
+		expect(net.reads[0].url.origin).toBe(BOB_HOST);
+		expect(net.reads[0].headers.get('atproto-space-audience')).toBe(BOB);
+		expect(net.delegations).toEqual([
+			`/xrpc/com.atproto.space.getDelegationToken?${new URLSearchParams({ space })}`
+		]);
+		// The credential comes from the authority's host, though the read goes to the repo's.
+		expect(net.exchanges.map((e) => [e.url.origin, e.body.space])).toEqual([[GROUP_HOST, space]]);
+		expect(net.reads[0].url.searchParams.get('space')).toBe(space);
 	});
 });
 
