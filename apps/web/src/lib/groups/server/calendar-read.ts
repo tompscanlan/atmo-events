@@ -332,42 +332,71 @@ export interface EventAnswers {
 	partial: boolean;
 }
 
+/** How long an event's page waits on members' answers before it shows those it has. */
+export const ANSWERS_WAIT_MS = 3000;
+
+/** Members' answers read at once: each is a request to that member's own server. */
+export const ANSWERS_AT_ONCE = 8;
+
 /** Who answered the event, for a member reading its page: each writer in the calendar, as its
  *  authority tracks them, read for their own answers there with the reader's own access, as a
- *  private event's page reads its guests'. The group itself writes events, never answers. Never
- *  throws: what could not be read makes it `partial`. */
+ *  private event's page reads its guests'. The group itself writes events, never answers. A few at
+ *  a time, and only for `waitMs` in all, so one member's slow server holds no one's page up: what
+ *  is not read by then is left out. Never throws: what could not be read makes it `partial`. */
 export async function readEventAnswers(
 	reader: SpaceReader,
 	groupDid: string,
 	rkey: string,
-	space: string
+	space: string,
+	{ waitMs = ANSWERS_WAIT_MS, atOnce = ANSWERS_AT_ONCE } = {}
 ): Promise<EventAnswers> {
 	const byMember = new Map<string, RsvpStatus>();
-	let writers: string[];
-	try {
-		writers = (await reader.writers(space))
-			.filter((writer) => !writer.empty && writer.did !== groupDid)
-			.map((writer) => writer.did);
-	} catch (e) {
-		console.info(`[groups] a calendar's writers unread: ${errorKind(e)}`);
-		return { byMember, partial: true };
-	}
-	let partial = writers.length > ANSWERING_LIMIT;
-	await Promise.all(
-		writers.slice(0, ANSWERING_LIMIT).map(async (did) => {
-			try {
-				const own = await readOwnAnswers(reader, groupDid, did, space);
-				if (own.cutOff) partial = true;
-				const answers = own.byEvent.get(rkey) ?? [];
-				const status = answers.find((answer) => answer.status !== null)?.status;
-				if (status) byMember.set(did, status);
-			} catch (e) {
-				console.info(`[groups] a member's answers unread: ${errorKind(e)}`);
-				partial = true;
+	let partial = false;
+	let late = false;
+	const reading = (async () => {
+		let writers: string[];
+		try {
+			writers = (await reader.writers(space))
+				.filter((writer) => !writer.empty && writer.did !== groupDid)
+				.map((writer) => writer.did);
+		} catch (e) {
+			console.info(`[groups] a calendar's writers unread: ${errorKind(e)}`);
+			partial = true;
+			return;
+		}
+		if (writers.length > ANSWERING_LIMIT) partial = true;
+		const waiting = writers.slice(0, ANSWERING_LIMIT);
+		const readNext = async () => {
+			for (let did = waiting.shift(); did !== undefined && !late; did = waiting.shift()) {
+				try {
+					const own = await readOwnAnswers(reader, groupDid, did, space);
+					if (own.cutOff) partial = true;
+					const answers = own.byEvent.get(rkey) ?? [];
+					const status = answers.find((answer) => answer.status !== null)?.status;
+					if (status) byMember.set(did, status);
+				} catch (e) {
+					console.info(`[groups] a member's answers unread: ${errorKind(e)}`);
+					partial = true;
+				}
 			}
-		})
-	);
-	return { byMember, partial };
+		};
+		await Promise.all(Array.from({ length: Math.min(atOnce, waiting.length) }, readNext));
+	})();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const deadline = new Promise<'late'>((resolve) => {
+		timer = setTimeout(() => resolve('late'), waitMs);
+	});
+	try {
+		if ((await Promise.race([reading, deadline])) === 'late') {
+			late = true;
+			partial = true;
+			console.info("[groups] a calendar's answers too slow to read them all");
+		}
+	} finally {
+		clearTimeout(timer);
+	}
+	// A copy: reads still running past the wait change nothing already shown.
+	return { byMember: new Map(byMember), partial };
 }
 
 /** Not over yet, soonest first. */

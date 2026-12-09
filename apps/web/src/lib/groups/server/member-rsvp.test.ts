@@ -38,6 +38,8 @@ vi.mock('@svelte-atproto/oauth/network', async () => {
 	};
 });
 
+import { readEventAnswers } from './calendar-read';
+import { personAt } from './host';
 import {
 	deleteMembersOnlyRsvp,
 	putMembersOnlyRsvp,
@@ -293,6 +295,46 @@ describe("who is going, on a members-only event's page", () => {
 		for (let i = 0; i <= 1000; i++) answer(CAROL, 'going', `other${i}`);
 		const page = await readMembersOnlyEventPage(bob(), PINNED, 'r1');
 		expect(page?.answersPartial).toBe(true);
+	});
+
+	it("shows the answers read in time, and no longer waits on a member's server that hangs", async () => {
+		answer(BOB, 'going');
+		answer(CAROL, 'interested');
+		const hangs = (input: RequestInfo | URL) =>
+			decodeURIComponent(String(input)).includes(`repo=${CAROL}`) &&
+			String(input).includes('listRecords');
+		mocks.networkFetch.mockImplementation((input, init) =>
+			hangs(input) ? new Promise<Response>(() => {}) : calendar.fetch(input, init)
+		);
+		const started = Date.now();
+		const found = await readEventAnswers(personAt(bob()).reader(PINNED), GROUP, 'r1', CALENDAR, {
+			waitMs: 200
+		});
+		expect(Date.now() - started).toBeLessThan(2000);
+		expect([...found.byMember]).toEqual([[BOB, 'going']]);
+		expect(found.partial).toBe(true);
+	});
+
+	it("reads a few members' answers at a time", async () => {
+		for (let i = 0; i < 20; i++) answer(`did:plc:member${i}`, 'going');
+		let inFlight = 0;
+		let most = 0;
+		mocks.networkFetch.mockImplementation(async (input, init) => {
+			const theirs = String(input).includes('listRecords');
+			if (theirs) most = Math.max(most, ++inFlight);
+			try {
+				await new Promise((resolve) => setTimeout(resolve, 5));
+				return await calendar.fetch(input, init);
+			} finally {
+				if (theirs) inFlight--;
+			}
+		});
+		const found = await readEventAnswers(personAt(bob()).reader(PINNED), GROUP, 'r1', CALENDAR, {
+			atOnce: 4
+		});
+		expect(found.byMember.size).toBe(20);
+		expect(found.partial).toBe(false);
+		expect(most).toBeLessThanOrEqual(4);
 	});
 
 	it("says there may be more when a member's answers or the list of writers could not be read", async () => {
