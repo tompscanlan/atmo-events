@@ -193,6 +193,55 @@ describe('an answer atmo.garden wrote, under a key of its own', () => {
 		expect((await readMembersOnlyEventPage(bob(), PINNED, 'r1'))?.viewerStatus).toBeNull();
 	});
 
+	it('is found past the first hundred answers they wrote there', async () => {
+		// Answers to other events first, as a busy member's repo may list them.
+		for (let i = 0; i < 150; i++) {
+			calendar.state.rsvps.set(`${BOB}/3lmany${i}`, {
+				...gardenAnswer('going', '2026-11-01T00:00:00Z'),
+				subject: {
+					uri: `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/other${i}`,
+					cid: 'c'
+				}
+			});
+		}
+		calendar.state.rsvps.set(`${BOB}/3lgarden`, gardenAnswer('interested', '2026-11-01T00:00:00Z'));
+		expect((await readMembersOnlyEventPage(bob(), PINNED, 'r1'))?.viewerStatus).toBe('interested');
+		const cid = await shownCid();
+		await putMembersOnlyRsvp(bob(), GROUP, { rkey: 'r1', status: 'going', cid });
+		expect(writes().filter(([, nsid]) => nsid === 'com.atproto.space.putRecord')).toEqual([
+			[BOB, 'com.atproto.space.putRecord', expect.objectContaining({ rkey: '3lgarden' })]
+		]);
+		expect(calendar.state.rsvps.has(`${BOB}/r1`)).toBe(false);
+	});
+
+	it('is neither changed nor taken back when they wrote more answers there than are read', async () => {
+		const cid = await shownCid();
+		for (let i = 0; i <= 1000; i++) {
+			calendar.state.rsvps.set(`${BOB}/3lmany${i}`, {
+				...gardenAnswer('going', '2026-11-01T00:00:00Z'),
+				subject: {
+					uri: `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/other${i}`,
+					cid: 'c'
+				}
+			});
+		}
+		calendar.state.rsvps.set(`${BOB}/3lgarden`, gardenAnswer('interested', '2026-11-01T00:00:00Z'));
+		const before = calendar.state.rsvps.size;
+		await expect(
+			putMembersOnlyRsvp(bob(), GROUP, { rkey: 'r1', status: 'going', cid })
+		).rejects.toMatchObject({ reason: 'unchecked' });
+		await expect(deleteMembersOnlyRsvp(bob(), GROUP, 'r1')).rejects.toMatchObject({
+			reason: 'unchecked'
+		});
+		expect(
+			writes().filter(
+				([, nsid]) =>
+					nsid === 'com.atproto.space.putRecord' || nsid === 'com.atproto.space.deleteRecord'
+			)
+		).toEqual([]);
+		expect(calendar.state.rsvps.size).toBe(before);
+	});
+
 	it('is still taken back from their own repo once the host keeps them out', async () => {
 		calendar.state.rsvps.set(`${BOB}/r1`, gardenAnswer('going', '2026-11-01T00:00:00Z'));
 		calendar.state.readers.clear();
@@ -238,6 +287,12 @@ describe("who is going, on a members-only event's page", () => {
 			interested: [{ did: BOB }],
 			goingCount: 0
 		});
+	});
+
+	it('says there may be more when a member wrote more answers there than are read', async () => {
+		for (let i = 0; i <= 1000; i++) answer(CAROL, 'going', `other${i}`);
+		const page = await readMembersOnlyEventPage(bob(), PINNED, 'r1');
+		expect(page?.answersPartial).toBe(true);
 	});
 
 	it("says there may be more when a member's answers or the list of writers could not be read", async () => {

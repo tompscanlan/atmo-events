@@ -67,8 +67,10 @@ const answer = (rkey: string, status: string) =>
 		status: `${RSVP}#${status}`,
 		subject: { uri: membersOnlyEventUri(GROUP, rkey, CALENDAR), cid: 'c' }
 	});
-const read = (spaces = [CALENDAR], deadline = Infinity, keepGoing?: () => void) =>
+const readAll = (spaces = [CALENDAR], deadline = Infinity, keepGoing?: () => void) =>
 	myGroupEvents(member(), spaces, deadline, keepGoing);
+const read = async (spaces = [CALENDAR], deadline = Infinity, keepGoing?: () => void) =>
+	(await readAll(spaces, deadline, keepGoing)).events;
 
 beforeEach(() => {
 	publicName = 'Knitters';
@@ -131,6 +133,18 @@ describe("a member's own members-only events, for Your events", () => {
 			subject: { uri: membersOnlyEventUri(GROUP, '3lsupper', 'at:space/x/y/z'), cid: 'c' }
 		});
 		expect((await read()).map(({ event }) => event.name)).toEqual(['Members picnic']);
+	});
+
+	it('says so when they wrote more answers in a calendar than are read', async () => {
+		expect((await readAll()).cutOff).toBe(false);
+		for (let i = 0; i <= 1000; i++) {
+			calendar.state.rsvps.set(`${MEMBER}/3lmany${i}`, {
+				$type: RSVP,
+				status: `${RSVP}#going`,
+				subject: { uri: membersOnlyEventUri(GROUP, `other${i}`, CALENDAR), cid: 'c' }
+			});
+		}
+		expect((await readAll()).cutOff).toBe(true);
 	});
 
 	it('lists one answered in atmo.garden, under a key of its own, by the newest answer', async () => {

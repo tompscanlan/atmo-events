@@ -280,7 +280,7 @@ describe("a member's RSVP to a members-only event", () => {
 	});
 
 	it('is in their own Your events, read with their access', async () => {
-		const found = await myGroupEvents(bob(), [CALENDAR], Infinity);
+		const { events: found } = await myGroupEvents(bob(), [CALENDAR], Infinity);
 		expect(found.map(({ event }) => event.name)).toEqual(['Members supper']);
 	});
 
@@ -350,7 +350,7 @@ describe('a group at another group host', () => {
 			status: 'going',
 			cid: page!.event.cid ?? null
 		});
-		const found = await myGroupEvents(bob(), [CALENDAR], Infinity);
+		const { events: found } = await myGroupEvents(bob(), [CALENDAR], Infinity);
 		expect(found.map(({ event }) => event.name)).toEqual(['Members supper']);
 	});
 
@@ -370,7 +370,7 @@ describe('a group at another group host', () => {
 					cid: page!.event.cid ?? null
 				})
 			).rejects.toMatchObject({ reason: 'no-event' });
-			expect(await myGroupEvents(bob(), [CALENDAR], Infinity)).toEqual([]);
+			expect((await myGroupEvents(bob(), [CALENDAR], Infinity)).events).toEqual([]);
 			expect(asked).not.toHaveBeenCalled();
 		} finally {
 			Reflect.deleteProperty(env, 'GROUP_HOSTS_BLOCKED');

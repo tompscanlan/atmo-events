@@ -156,7 +156,9 @@ export async function putMembersOnlyRsvp(
 		console.error(`[groups] a member's answers unread for an RSVP: ${errorKind(e)}`);
 		throw new RsvpRefused('unchecked');
 	});
-	const key = answers.get(input.rkey)?.[0]?.key ?? input.rkey;
+	// Past the most read, their answer may be among those left, and a second one would be written.
+	if (answers.cutOff) throw new RsvpRefused('unchecked');
+	const key = answers.byEvent.get(input.rkey)?.[0]?.key ?? input.rkey;
 	try {
 		await createSpaceRepo(caller).put(space, RSVP_COLLECTION, key, {
 			$type: RSVP_COLLECTION,
@@ -186,8 +188,13 @@ export async function deleteMembersOnlyRsvp(
 	if (!group) return;
 	const space = calendarSpaceUri(groupDid);
 	const answers = await readOwnAnswers(personAt(caller).reader(group), groupDid, caller.did, space)
-		.then((found) => found.get(rkey) ?? [])
+		.then((found) => {
+			// Past the most read, an answer of theirs may be among those left, and would stay.
+			if (found.cutOff) throw new RsvpRefused('unchecked');
+			return found.byEvent.get(rkey) ?? [];
+		})
 		.catch((e) => {
+			if (e instanceof RsvpRefused) throw e;
 			if (isUngranted(e)) throw new RsvpRefused('no-grant');
 			// Taken out of the group, or it is gone: their own repo still takes the delete.
 			if (isKeptOut(e)) return [];

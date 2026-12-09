@@ -679,8 +679,8 @@ export interface Wanted {
 /** Events they host or have answered, by their own PDS. It keeps spaces they were taken off or never
  *  let into, and misses ones they haven't written in, so each is read before it is listed. With
  *  `groups`, also the members-only events they are going to or interested in, from the calendar
- *  spaces of groups it lists; `incomplete` says nothing of those, which are left out one group at a
- *  time. */
+ *  spaces of groups it lists; `incomplete` says nothing of a group that could not be read, which is
+ *  left out alone, only of one that held more of their answers than are read. */
 export async function myPrivateEvents(
 	caller: CallerSession,
 	wanted: Wanted = { groups: false }
@@ -709,13 +709,13 @@ export async function myPrivateEvents(
 		),
 		wanted.groups && holdsGuestGrant(caller.scope)
 			? myGroupEvents(caller, spaces, wanted.groupsBy ?? Infinity, wanted.keepGoing)
-			: []
+			: { events: [], cutOff: false }
 	]);
 	return {
 		events: [
 			...events.filter((event): event is MyPrivateEvent => event !== null),
-			...inGroups
+			...inGroups.events
 		].sort((a, b) => Date.parse(a.event.startsAt) - Date.parse(b.event.startsAt)),
-		incomplete: cutOff || unread > 0
+		incomplete: cutOff || unread > 0 || inGroups.cutOff
 	};
 }

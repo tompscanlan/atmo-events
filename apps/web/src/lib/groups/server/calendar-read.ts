@@ -252,12 +252,20 @@ export interface OwnAnswer {
 	createdAt: string;
 }
 
-/** Their own answers read for a page, at most: the newest of each event's among them. */
-export const OWN_ANSWERS_LIMIT = 100;
+/** Their own answers read, at most. Past it the listing is cut off, in whatever order the host
+ *  lists them, so the one that counts may be among those left: what reads them says so. */
+export const OWN_ANSWERS_LIMIT = 1000;
 
 const newestFirst = (a: OwnAnswer, b: OwnAnswer) =>
 	(Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) ||
 	(a.key < b.key ? 1 : a.key > b.key ? -1 : 0);
+
+export interface OwnAnswers {
+	/** By the key of the group's event each names, newest first. */
+	byEvent: Map<string, OwnAnswer[]>;
+	/** The member had more than `OWN_ANSWERS_LIMIT` there: an answer of theirs may be missing. */
+	cutOff: boolean;
+}
 
 /** The member's own answers in the calendar, by the key of the group's event each names, newest
  *  first: by `createdAt`, then by key. Each answer has a key of its own, which need not be the
@@ -269,17 +277,20 @@ export async function readOwnAnswers(
 	groupDid: string,
 	memberDid: string,
 	space: string
-): Promise<Map<string, OwnAnswer[]>> {
+): Promise<OwnAnswers> {
 	let records: SpaceRecord[];
+	let cutOff: boolean;
 	try {
-		({ records } = await reader.list({
+		({ records, cutOff } = await reader.list({
 			space,
 			repo: memberDid,
 			collection: RSVP_COLLECTION,
 			max: OWN_ANSWERS_LIMIT
 		}));
 	} catch (e) {
-		if (isGroupsError(e, 'refused') && e.reason === 'record-not-found') return new Map();
+		if (isGroupsError(e, 'refused') && e.reason === 'record-not-found') {
+			return { byEvent: new Map(), cutOff: false };
+		}
 		throw e;
 	}
 	const byEvent = new Map<string, OwnAnswer[]>();
@@ -291,7 +302,7 @@ export async function readOwnAnswers(
 		byEvent.set(event, [...(byEvent.get(event) ?? []), { key: rkey, status, createdAt }]);
 	}
 	for (const answers of byEvent.values()) answers.sort(newestFirst);
-	return byEvent;
+	return { byEvent, cutOff };
 }
 
 /** The member's own answer to the event: their newest whose status this site knows. Null when
@@ -307,7 +318,7 @@ export async function readOwnRsvp(
 		if (!isKeptOut(e)) console.info(`[groups] an RSVP unread: ${errorKind(e)}`);
 		return null;
 	});
-	return answers?.get(rkey)?.find((answer) => answer.status !== null)?.status ?? null;
+	return answers?.byEvent.get(rkey)?.find((answer) => answer.status !== null)?.status ?? null;
 }
 
 /** The most members whose answers an event's page reads. */
@@ -345,7 +356,9 @@ export async function readEventAnswers(
 	await Promise.all(
 		writers.slice(0, ANSWERING_LIMIT).map(async (did) => {
 			try {
-				const answers = (await readOwnAnswers(reader, groupDid, did, space)).get(rkey) ?? [];
+				const own = await readOwnAnswers(reader, groupDid, did, space);
+				if (own.cutOff) partial = true;
+				const answers = own.byEvent.get(rkey) ?? [];
 				const status = answers.find((answer) => answer.status !== null)?.status;
 				if (status) byMember.set(did, status);
 			} catch (e) {

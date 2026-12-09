@@ -34,29 +34,39 @@ function calendarOf(uri: string): { groupDid: string; key: string } | null {
 	return { groupDid: match[1], key: match[3] };
 }
 
+export interface MyGroupEvents {
+	events: MyGroupEvent[];
+	/** A group's calendar held more of their answers than are read, so one they are going to may be
+	 *  missing. Not set for a group that could not be read, which is left out alone. */
+	cutOff: boolean;
+}
+
+const NONE: MyGroupEvents = { events: [], cutOff: false };
+
 /** Theirs in one group's calendar, `self`, as the event's own page reads it. */
 async function inGroup(
 	caller: CallerSession,
 	groupDid: string,
 	key: string
-): Promise<MyGroupEvent[]> {
-	if (key !== SELF_KEY) return [];
+): Promise<MyGroupEvents> {
+	if (key !== SELF_KEY) return NONE;
 	const space = calendarSpaceUri(groupDid);
 	const group = await resolveGroup(groupDid);
 	// At a host this site does not ask, there is no event for anyone here, as on its page.
 	const origin = group ? allowedHostOrigin(group.pds) : null;
-	if (!group || !origin) return [];
+	if (!group || !origin) return NONE;
 	// One for the group, so its reads share one credential. A member taken out is refused it
 	// here, and this throws.
 	const reader = personAt(caller).reader({ did: groupDid, origin });
 	// Each event they answered, by their newest answer to it, whichever app wrote it.
-	const keys = [...(await readOwnAnswers(reader, groupDid, caller.did, space))]
+	const own = await readOwnAnswers(reader, groupDid, caller.did, space);
+	const keys = [...own.byEvent]
 		.filter(([, answers]) => {
 			const status = answers.find((answer) => answer.status !== null)?.status;
 			return status != null && ANSWERS.includes(status);
 		})
 		.map(([event]) => event);
-	if (keys.length === 0) return [];
+	if (keys.length === 0) return { events: [], cutOff: own.cutOff };
 	const [events, publicName] = await Promise.all([
 		Promise.all(
 			keys.map((rkey) =>
@@ -70,37 +80,40 @@ async function inGroup(
 	]);
 	// Named as the rest of the site names a group: the handle came with its host, just looked up.
 	const name = publicName ?? group.handle ?? groupDid;
-	return events
-		.filter((event): event is FlatEventRecord => event !== null)
-		.map((event) => ({
-			event,
-			href: `/groups/${encodeURIComponent(groupDid)}/events/${encodeURIComponent(event.rkey)}`,
-			group: { name }
-		}));
+	return {
+		events: events
+			.filter((event): event is FlatEventRecord => event !== null)
+			.map((event) => ({
+				event,
+				href: `/groups/${encodeURIComponent(groupDid)}/events/${encodeURIComponent(event.rkey)}`,
+				group: { name }
+			})),
+		cutOff: own.cutOff
+	};
 }
 
 /** The members-only events they are going to or interested in, from the listed `spaces` that are
  *  groups' calendars. A group not read by `deadline` (ms since the epoch; Infinity waits for each)
  *  is left out, as is one whose read fails; `keepGoing` is handed each read still running then.
- *  Never throws. */
+ *  `cutOff` when a group read held more of their answers than are read. Never throws. */
 export async function myGroupEvents(
 	caller: CallerSession,
 	spaces: string[],
 	deadline: number,
 	keepGoing: (reading: Promise<unknown>) => void = () => {}
-): Promise<MyGroupEvent[]> {
+): Promise<MyGroupEvents> {
 	const groups = new Map<string, { groupDid: string; key: string }>();
 	for (const uri of spaces) {
 		const calendar = calendarOf(uri);
 		if (calendar && calendar.groupDid !== caller.did)
 			groups.set(`${calendar.groupDid} ${calendar.key}`, calendar);
 	}
-	if (groups.size === 0) return [];
+	if (groups.size === 0) return NONE;
 	const found = await Promise.all(
 		[...groups.values()].map(async ({ groupDid, key }) => {
-			const reading = inGroup(caller, groupDid, key).catch((e): MyGroupEvent[] => {
+			const reading = inGroup(caller, groupDid, key).catch((e): MyGroupEvents => {
 				console.info(`[groups] a group's calendar unread for Your events: ${errorKind(e)}`);
-				return [];
+				return NONE;
 			});
 			if (!Number.isFinite(deadline)) return reading;
 			let timer: ReturnType<typeof setTimeout> | undefined;
@@ -112,11 +125,14 @@ export async function myGroupEvents(
 				if (events !== 'late') return events;
 				keepGoing(reading);
 				console.info("[groups] a group's calendar too slow for Your events");
-				return [];
+				return NONE;
 			} finally {
 				clearTimeout(timer);
 			}
 		})
 	);
-	return found.flat();
+	return {
+		events: found.flatMap((group) => group.events),
+		cutOff: found.some((group) => group.cutOff)
+	};
 }
