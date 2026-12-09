@@ -172,13 +172,50 @@ describe("a member's RSVP to a members-only event", () => {
 		expect(page?.privacy).toBe('public');
 	});
 
-	it("is read and written at the group's host, the event read with the member's own access", async () => {
+	it("is read at the group's host and their own server, and written through their own session alone", async () => {
 		const cid = await shownCid();
 		mocks.networkFetch.mockClear();
-		await putMembersOnlyRsvp(bob(), GROUP, { rkey: 'r1', status: 'going', cid });
-		const origins = mocks.networkFetch.mock.calls.map(([input]) => new URL(String(input)).origin);
-		// Their own answers already there are read from their own server, where their repo is.
-		expect(new Set(origins)).toEqual(new Set([HOST, MEMBER_PDS]));
+		const sent: [string, string][] = [];
+		const own = bob();
+		const caller = {
+			...own,
+			handle: ((pathname, init) => {
+				sent.push([init?.method ?? 'GET', new URL(pathname, 'https://pds.example').pathname]);
+				return own.handle(pathname, init);
+			}) as typeof own.handle
+		};
+		await putMembersOnlyRsvp(caller, GROUP, { rkey: 'r1', status: 'going', cid });
+		// The write: one POST, through their own session, which goes to their own PDS.
+		expect(sent.filter(([, path]) => !path.endsWith('getDelegationToken'))).toEqual([
+			['POST', '/xrpc/com.atproto.space.putRecord']
+		]);
+		const urls = mocks.networkFetch.mock.calls.map(([input]) => new URL(String(input)));
+		// Nothing written over the network to any host.
+		expect(urls.filter((url) => url.pathname.includes('putRecord'))).toEqual([]);
+		// The reads: the event and policy at the group's host, their own answers from their server.
+		expect(new Set(urls.map((url) => url.origin))).toEqual(new Set([HOST, MEMBER_PDS]));
+		expect(
+			urls
+				.filter((url) => url.pathname.endsWith('listRecords'))
+				.every((url) => url.origin === MEMBER_PDS)
+		).toBe(true);
+	});
+
+	it('says try again for an outage, ask again for a lost permission, and refused for a refusal', async () => {
+		const cid = await shownCid();
+		const failing = async (res: Response) => {
+			calendar.state.refuse.set('com.atproto.space.putRecord', res);
+			return putMembersOnlyRsvp(bob(), GROUP, { rkey: 'r1', status: 'going', cid }).catch(
+				(e: RsvpRefused) => e.reason
+			);
+		};
+		expect(await failing(new Response('', { status: 502 }))).toBe('unchecked');
+		expect(await failing(Response.json({ error: 'ScopeMissing' }, { status: 403 }))).toBe(
+			'no-grant'
+		);
+		expect(await failing(Response.json({ error: 'InvalidRequest' }, { status: 400 }))).toBe(
+			'refused'
+		);
 	});
 
 	it('cannot be taken back without the guest grant', async () => {

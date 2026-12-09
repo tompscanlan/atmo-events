@@ -48,6 +48,14 @@ export class RsvpRefused extends Error {
 	}
 }
 
+/** A write their own server did not take, in the page's words: an outage is worth trying again;
+ *  a sign-in that no longer holds the permission is theirs to allow again; anything else, refused. */
+function writeRefused(e: unknown): RsvpRefused {
+	if (isUngranted(e) || isGroupsError(e, 'reauthorize')) return new RsvpRefused('no-grant');
+	if (isGroupsError(e, 'unavailable') || !isGroupsError(e)) return new RsvpRefused('unchecked');
+	return new RsvpRefused('refused');
+}
+
 /** The group at its host, when that is a group host this site asks; null at any other, where it
  *  has no event for anyone here. */
 export async function pinnedGroup(groupDid: string): Promise<PinnedGroup | null> {
@@ -183,7 +191,7 @@ export async function putMembersOnlyRsvp(
 		});
 	} catch (e) {
 		console.error(`[groups] a members-only RSVP not saved: ${errorKind(e)}`);
-		throw new RsvpRefused('refused');
+		throw writeRefused(e);
 	}
 }
 
@@ -224,7 +232,7 @@ export async function deleteMembersOnlyRsvp(
 		} catch (e) {
 			if (isRefusal(e, 'record-not-found')) continue;
 			console.error(`[groups] a members-only RSVP not deleted: ${errorKind(e)}`);
-			throw new RsvpRefused('refused');
+			throw writeRefused(e);
 		}
 	}
 }
