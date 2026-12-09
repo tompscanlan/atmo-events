@@ -6,10 +6,14 @@
 // Writing an event there as the group takes a grant in that space's own policy, since the group
 // host counts a role record's `space:` permissions there only for labels (Policy::writes and
 // label_writes in its rbac.rs), though the spec counts them too.
-import { holdsSpace, type GroupPolicy } from '@atmo-dev/groups';
+import { holdsSpace, type GroupPolicy, type GroupRole } from '@atmo-dev/groups';
 import { ADMIN_ROLE, MEMBER_ROLE } from '@atmo-dev/groups/ids';
 import { CALENDAR_SPACE_TYPE, calendarSkeyOf } from '../calendar';
 import { GROUP_EVENT_COLLECTION, SELF_KEY } from '../ids';
+import { grantsRepoWrites } from '../scopes';
+
+/** Writing the group's events in its calendar space, as the group. */
+const EVENT_WRITE_GRANT = [`space:${CALENDAR_SPACE_TYPE}?collection=${GROUP_EVENT_COLLECTION}`];
 
 /** The calendar space's policy: private; admins write its events as the group; members read it.
  *  No role has `write`, which says only who is in the space's writer set, whose own records sync
@@ -22,15 +26,46 @@ export const CALENDAR_POLICY: GroupPolicy = {
 	publicRead: false,
 	unlisted: false,
 	grants: [
-		{
-			role: ADMIN_ROLE,
-			read: true,
-			write: false,
-			permissions: [`space:${CALENDAR_SPACE_TYPE}?collection=${GROUP_EVENT_COLLECTION}`]
-		},
+		{ role: ADMIN_ROLE, read: true, write: false, permissions: EVENT_WRITE_GRANT },
 		{ role: MEMBER_ROLE, read: true, write: false, permissions: [] }
 	]
 };
+
+/** The policy a calendar space is made with: `CALENDAR_POLICY`, and the same event writes for each
+ *  of `posters`, the group's other roles that may post its public events, so their holders may post
+ *  members-only ones too. They read it as members do, by `member`: no grant here adds a reader. */
+export function calendarPolicy(posters: readonly string[]): GroupPolicy {
+	const [admin, member] = CALENDAR_POLICY.grants;
+	const others = [...new Set(posters)].filter(
+		(role) => role !== ADMIN_ROLE && role !== MEMBER_ROLE
+	);
+	return {
+		...CALENDAR_POLICY,
+		grants: [
+			admin,
+			...others.map((role) => ({
+				role,
+				read: false,
+				write: false,
+				permissions: EVENT_WRITE_GRANT
+			})),
+			member
+		]
+	};
+}
+
+/** Of the group's roles, those whose own permissions write its public events as the group (`repo:`
+ *  naming events or every collection, with every write): never `admin`, already granted, nor
+ *  `member` or a role marked `default`, which every member holds. A role with only `space:`
+ *  permissions posts no public events, so is not one. */
+export function postingRolesOf(roles: readonly GroupRole[]): string[] {
+	return roles
+		.filter((role) => {
+			if (role.id === ADMIN_ROLE || role.id === MEMBER_ROLE || role.default) return false;
+			return grantsRepoWrites(role.permissions.join(' '), GROUP_EVENT_COLLECTION);
+		})
+		.map((role) => role.id);
+}
 
 const EVENT_WRITES = ['create', 'update', 'delete'] as const;
 

@@ -26,6 +26,7 @@ const EVENT = 'community.lexicon.calendar.event';
 const RSVP = 'community.lexicon.calendar.rsvp';
 const INDEX = 'org.atgrp.space';
 const ROLE = 'org.atgrp.role';
+const MEMBERSHIP = 'org.atgrp.membership';
 const POLICY = 'com.atproto.space.policy';
 
 /** A calendar space as the host keeps it: its policy, the group's events there, and the group's
@@ -124,6 +125,8 @@ export function fakeCalendar() {
 		index: [] as { space: string; createdAt: string }[],
 		/** The group's roles, in its members space: `org.atgrp.role` records, by key. */
 		roles: new Map<string, Body>(),
+		/** Each member's roles, from their `org.atgrp.membership` record there, by DID. */
+		memberships: new Map<string, string[]>(),
 		/** The scope the host granted the group's session: by default the space scopes this site
 		 *  asks a group's session for (../link-client.ts), as an admin's approval keeps them. The
 		 *  host reads the session no space its scope does not read, nor that space's policy, and
@@ -149,7 +152,8 @@ export function fakeCalendar() {
 		return space?.policy ? space : null;
 	};
 
-	/** The group's own records in `space`: the index or the roles in its members space; its events
+	/** The group's own records in `space`: the index, the roles and the memberships in its members
+	 *  space; its events
 	 *  and other records in a calendar space, and the policy the host publishes there. */
 	const groupRecords = (space: unknown): Listed[] | null => {
 		if (space === MEMBERS) {
@@ -163,6 +167,11 @@ export function fakeCalendar() {
 					collection: ROLE,
 					rkey,
 					value: { $type: ROLE, ...value }
+				})),
+				...[...state.memberships].map(([did, roles]) => ({
+					collection: MEMBERSHIP,
+					rkey: did,
+					value: { $type: MEMBERSHIP, roles, createdAt: '2026-10-01T00:00:00.000Z' }
 				}))
 			];
 		}
