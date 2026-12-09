@@ -340,23 +340,11 @@ describe('turning members-only events on', () => {
 		});
 	});
 
-	it("does it as the group, on the caller's own link, with their own sign-in beside it", async () => {
-		const person = { did: ALICE, scope: 'atproto', handle: vi.fn() };
-		mocks.callerSession.mockResolvedValue(person);
+	it("does it as the group, on the caller's own link", async () => {
 		mocks.turnOnMembersOnly.mockResolvedValue({ state: 'ready', posters: [], space: 's' });
 		expect(await turnOnMembersOnlyEvents({ groupDid: GROUP })).toEqual({ ok: true });
 		expect(mocks.requireLinkedAbilities).toHaveBeenCalledWith(GROUP, ALICE);
-		expect(mocks.turnOnMembersOnly).toHaveBeenCalledWith(
-			{ did: GROUP, handle: mocks.handle },
-			person
-		);
-
-		mocks.callerSession.mockResolvedValue(null);
-		await turnOnMembersOnlyEvents({ groupDid: GROUP });
-		expect(mocks.turnOnMembersOnly).toHaveBeenLastCalledWith(
-			{ did: GROUP, handle: mocks.handle },
-			null
-		);
+		expect(mocks.turnOnMembersOnly).toHaveBeenCalledWith({ did: GROUP, handle: mocks.handle });
 	});
 
 	it('says the host did not take the calendar when it turns it down by a name of its own', async () => {
@@ -390,7 +378,7 @@ describe('turning members-only events on', () => {
 			status: 409,
 			body: {
 				message:
-					'This group already has a calendar for its members, but its settings let no role post events to it from atmo, so atmo made no second one. An admin can allow it at the group host.'
+					'This group already has a calendar for its members, but its settings let no role post events to it from atmo. An admin can allow it at the group host.'
 			}
 		});
 	});

@@ -52,7 +52,6 @@ const writer = () => calendar.writer();
 const nsids = () => calendar.state.sent.map(([, nsid]) => nsid);
 const made = () => calendar.state.sent.filter(([, nsid]) => nsid.endsWith('createSpace'));
 const policyChanges = () => calendar.state.sent.filter(([, nsid]) => nsid.endsWith('updateSpace'));
-const chosen = () => kv.get(`group:calendar:${GROUP}`, 'text');
 
 beforeEach(() => {
 	vi.resetAllMocks();
@@ -78,12 +77,8 @@ describe('turning members-only events on', () => {
 				}
 			]
 		]);
-		// It looked first, at the group's index and at `self`.
-		expect(nsids().slice(0, 2)).toEqual([
-			'com.atproto.space.listRecords',
-			'com.atproto.space.getSpace'
-		]);
-		expect(await chosen()).toBe(CALENDAR);
+		// It looked first, at `self` alone.
+		expect(nsids()[0]).toBe('com.atproto.space.getSpace');
 		expect(CALENDAR_POLICY).toEqual({
 			publicRead: false,
 			unlisted: false,
@@ -166,7 +161,6 @@ describe('turning members-only events on', () => {
 		await expect(on).rejects.toThrow(
 			"This group's calendar can be read by more than its members, so atmo won't use it for members-only events. Nothing was turned on."
 		);
-		expect(await chosen()).toBeNull();
 	};
 
 	it('refuses, choosing nothing and making nothing, when its `self` calendar is one anyone may read', async () => {
@@ -191,7 +185,6 @@ describe('turning members-only events on', () => {
 		calendar.anotherAppsCalendar('self', adminsOnly);
 		const on = turnOnMembersOnly(writer());
 		await expect(on).rejects.toMatchObject({ reason: 'calendar-space-unusable' });
-		expect(await chosen()).toBeNull();
 	});
 
 	it('refuses, choosing nothing, when the calendar it made could not be checked after', async () => {
@@ -203,7 +196,6 @@ describe('turning members-only events on', () => {
 		const on = turnOnMembersOnly(calendar.writer(handle));
 		await expect(on).rejects.toMatchObject({ reason: 'calendar-space-unchecked' });
 		expect(made()).toHaveLength(1);
-		expect(await chosen()).toBeNull();
 	});
 
 	it('throws any other refusal', async () => {
@@ -217,10 +209,8 @@ describe('turning members-only events on', () => {
 	});
 });
 
-// Another app, a wiki that also keeps events, made the group a calendar first, under a key of its
-// own and a policy of its own.
-const WIKI = calendarAt('3lwikicalendar');
-const WIKI_POLICY = {
+// The calendar `self` another app made first, atmo.garden or one like it, with a policy of its own.
+const OTHER_POLICY = {
 	$type: 'org.atgrp.policy',
 	publicRead: false,
 	grants: [
@@ -234,97 +224,53 @@ const WIKI_POLICY = {
 	]
 };
 
-describe('turning members-only events on where the group has a calendar already', () => {
+describe('turning members-only events on where the group has its calendar already', () => {
 	it('uses the one another app made, makes none, and posts there from then on', async () => {
-		calendar.anotherAppsCalendar('3lwikicalendar', WIKI_POLICY);
-		expect(await turnOnMembersOnly(writer())).toEqual({
+		calendar.anotherAppsCalendar('self', OTHER_POLICY);
+		await expect(turnOnMembersOnly(writer())).resolves.toMatchObject({
 			state: 'ready',
-			posters: ['admin'],
-			space: WIKI
+			space: CALENDAR
 		});
 		expect(made()).toEqual([]);
 		expect(policyChanges()).toEqual([]);
-		expect(await chosen()).toBe(WIKI);
-		// The index was read as the group, in its members space.
-		expect(calendar.state.sent[0]).toEqual([
-			'group',
-			'com.atproto.space.listRecords',
-			expect.objectContaining({ space: MEMBERS, repo: GROUP, collection: 'org.atgrp.space' })
-		]);
-
-		calendar.state.sent.length = 0;
-		const saved = await putMembersOnlyEvent(writer(), { rkey: 'r1', record: event('Supper') });
-		expect(saved.uri).toBe(`${WIKI}/${GROUP}/community.lexicon.calendar.event/r1`);
-		expect(calendar.state.spaces.get(WIKI)?.events.get('r1')).toMatchObject({ name: 'Supper' });
-		expect(calendar.state.events.size).toBe(0);
-		expect(calendar.state.sent.filter(([, nsid]) => nsid === 'com.atproto.space.getSpace')).toEqual(
-			[['group', 'com.atproto.space.getSpace', { space: WIKI }]]
-		);
-
-		await deleteMembersOnlyEvent(writer(), 'r1');
-		expect(calendar.state.spaces.get(WIKI)?.events.size).toBe(0);
+		await putMembersOnlyEvent(writer(), { rkey: 'r1', record: event('Supper') });
+		expect(calendar.state.events.has('r1')).toBe(true);
 	});
 
-	it('makes its own when the group has none its members could use, nor any at all', async () => {
-		calendar.anotherAppsCalendar('3lpublic', { ...WIKI_POLICY, publicRead: true });
-		calendar.anotherAppsCalendar('3lboard', {
-			...WIKI_POLICY,
-			grants: [WIKI_POLICY.grants[0]]
+	it("uses one whose policy puts members' own records before every member, as atmo.garden's does", async () => {
+		calendar.anotherAppsCalendar('self', {
+			...OTHER_POLICY,
+			grants: [OTHER_POLICY.grants[0], { role: 'member', read: true, write: true }]
 		});
-		await turnOnMembersOnly(writer());
-		expect(made()).toHaveLength(1);
-		expect(made()[0][2]).toMatchObject({ skey: 'self', policy: policyJson(CALENDAR_POLICY) });
-		expect(await chosen()).toBe(CALENDAR);
-		// Neither of the others was changed.
-		expect(policyChanges()).toEqual([]);
+		await expect(turnOnMembersOnly(writer())).resolves.toMatchObject({ state: 'ready' });
+		expect(made()).toEqual([]);
 	});
 
 	it.each([
 		[
 			'only reading',
-			{
-				...WIKI_POLICY,
-				grants: [
-					{
-						role: 'admin',
-						permissions: [
-							'space:community.lexicon.calendar.collection?collection=community.lexicon.calendar.event&action=read'
-						]
-					},
-					{ role: 'member', read: true }
-				]
-			}
+			'space:community.lexicon.calendar.collection?collection=community.lexicon.calendar.event&action=read'
 		],
 		[
 			'another key only',
-			{
-				...WIKI_POLICY,
-				grants: [
-					{
-						role: 'admin',
-						permissions: [
-							'space:community.lexicon.calendar.collection?skey=self&collection=community.lexicon.calendar.event'
-						]
-					},
-					{ role: 'member', read: true }
-				]
-			}
+			'space:community.lexicon.calendar.collection?skey=other&collection=community.lexicon.calendar.event'
 		]
 	])(
-		'makes no second calendar beside one whose policy lets %s post, and says so',
-		async (_, policy) => {
-			calendar.anotherAppsCalendar('3lwikicalendar', policy);
+		'changes nothing for one its members read whose policy lets %s post, and says so',
+		async (_, permission) => {
+			calendar.anotherAppsCalendar('self', {
+				...OTHER_POLICY,
+				grants: [{ role: 'admin', permissions: [permission] }, { role: 'member', read: true }]
+			});
 			const on = turnOnMembersOnly(writer());
 			await expect(on).rejects.toMatchObject({ reason: 'calendar-space-not-granted' });
-			await expect(on).rejects.toThrow('atmo made no second one. An admin can allow it');
+			await expect(on).rejects.toThrow('An admin can allow it at the group host.');
 			expect(made()).toEqual([]);
 			expect(policyChanges()).toEqual([]);
-			// Remembered, so the page says why, and posting is refused there.
-			expect(await chosen()).toBe(WIKI);
 			expect(await readCalendarSpace(writer())).toEqual({
 				state: 'unusable',
 				posters: [],
-				space: WIKI
+				space: CALENDAR
 			});
 			await expect(
 				putMembersOnlyEvent(writer(), { rkey: 'r1', record: event('Supper') })
@@ -332,166 +278,12 @@ describe('turning members-only events on where the group has a calendar already'
 		}
 	);
 
-	it("uses one whose policy puts members' own records before every member, as atmo's own does", async () => {
-		calendar.anotherAppsCalendar('3lwritable', {
-			...WIKI_POLICY,
-			grants: [WIKI_POLICY.grants[0], { role: 'member', read: true, write: true }]
-		});
-		await expect(turnOnMembersOnly(writer())).resolves.toMatchObject({
-			state: 'ready',
-			space: calendarAt('3lwritable')
-		});
-		expect(made()).toEqual([]);
-		expect(await chosen()).toBe(calendarAt('3lwritable'));
-	});
-
-	it('takes `self` first among several, else the oldest listed', async () => {
-		calendar.anotherAppsCalendar('3lnewer', WIKI_POLICY, '2026-10-02T00:00:00.000Z');
-		calendar.anotherAppsCalendar('3lolder', WIKI_POLICY, '2026-09-01T00:00:00.000Z');
-		calendar.anotherAppsCalendar('3lundated', WIKI_POLICY, '');
-		expect((await turnOnMembersOnly(writer())).space).toBe(calendarAt('3lolder'));
-		await kv.delete(`group:calendar:${GROUP}`);
-		calendar.anotherAppsCalendar('self', WIKI_POLICY, '2026-11-01T00:00:00.000Z');
-		expect((await turnOnMembersOnly(writer())).space).toBe(CALENDAR);
-		expect(made()).toEqual([]);
-	});
-
-	it('keeps the calendar already chosen while it is ready, though a `self` one appears later', async () => {
-		calendar.anotherAppsCalendar('3lwikicalendar', WIKI_POLICY);
+	it('never looks at a calendar under another key', async () => {
+		calendar.anotherAppsCalendar('3lwikicalendar', OTHER_POLICY);
 		await turnOnMembersOnly(writer());
-		calendar.anotherAppsCalendar('self', READY_POLICY, '2026-11-01T00:00:00.000Z');
-		calendar.state.sent.length = 0;
-		expect(await turnOnMembersOnly(writer())).toEqual({
-			state: 'ready',
-			posters: ['admin'],
-			space: WIKI
-		});
-		expect(await chosen()).toBe(WIKI);
-		// Only the chosen one was looked at: not the index, and not `self`.
-		expect(calendar.state.sent).toEqual([['group', 'com.atproto.space.getSpace', { space: WIKI }]]);
-	});
-
-	it.each([
-		['gone', () => calendar.state.spaces.delete(WIKI)],
-		[
-			'no longer one atmo may post to',
-			() =>
-				calendar.state.spaces.set(WIKI, {
-					policy: { ...WIKI_POLICY, grants: [{ role: 'member', read: true }] },
-					events: new Map(),
-					others: new Map()
-				})
-		]
-	])('chooses again once the chosen calendar is %s', async (_, change) => {
-		calendar.anotherAppsCalendar('3lwikicalendar', WIKI_POLICY);
-		await turnOnMembersOnly(writer());
-		calendar.anotherAppsCalendar('self', READY_POLICY, '2026-11-01T00:00:00.000Z');
-		change();
-		expect((await turnOnMembersOnly(writer())).space).toBe(CALENDAR);
-		expect(await chosen()).toBe(CALENDAR);
-	});
-
-	it('changes nothing when the chosen calendar could not be checked', async () => {
-		calendar.anotherAppsCalendar('3lwikicalendar', WIKI_POLICY);
-		await turnOnMembersOnly(writer());
-		calendar.anotherAppsCalendar('self', READY_POLICY, '2026-11-01T00:00:00.000Z');
-		calendar.state.refuse.set('com.atproto.space.getSpace', new Response('', { status: 502 }));
-		await expect(turnOnMembersOnly(writer())).rejects.toMatchObject({
-			reason: 'calendar-space-unchecked'
-		});
-		expect(await chosen()).toBe(WIKI);
-	});
-
-	it('takes a calendar some role may post to over an older one where none may', async () => {
-		calendar.anotherAppsCalendar(
-			'3lungranted',
-			{
-				...WIKI_POLICY,
-				grants: [{ role: 'member', read: true }]
-			},
-			'2026-01-01T00:00:00.000Z'
-		);
-		calendar.anotherAppsCalendar('3lwikicalendar', WIKI_POLICY, '2026-10-01T00:00:00.000Z');
-		expect((await turnOnMembersOnly(writer())).space).toBe(WIKI);
-	});
-
-	it("reads the index with the person's own sign-in when the link may not", async () => {
-		const person = {
-			did: 'did:plc:admin',
-			scope: 'atproto',
-			handle: calendar.personHandle('did:plc:admin')
-		};
-		calendar.state.indexReaders = new Set(['did:plc:admin']);
-		calendar.anotherAppsCalendar('3lwikicalendar', WIKI_POLICY);
-		expect((await turnOnMembersOnly(writer(), person)).space).toBe(WIKI);
-		expect(made()).toEqual([]);
-	});
-
-	/** A link approved before this site asked to read the index: the host grants no such scope. */
-	const approvedBefore = () => {
-		calendar.state.groupScope = calendar.state.groupScope
-			.split(' ')
-			.filter((scope) => !scope.startsWith('space:org.atgrp.members?'))
-			.join(' ');
-	};
-
-	it("is refused the index by the host for a link approved before it asked to read it, so the person's own sign-in reads it", async () => {
-		approvedBefore();
-		calendar.state.indexReaders.add('did:plc:admin');
-		calendar.anotherAppsCalendar('3lwikicalendar', WIKI_POLICY);
-		const person = {
-			did: 'did:plc:admin',
-			scope: 'atproto',
-			handle: calendar.personHandle('did:plc:admin')
-		};
-		expect((await turnOnMembersOnly(writer(), person)).space).toBe(WIKI);
-		expect(calendar.state.sent.slice(0, 2)).toEqual([
-			['group', 'com.atproto.space.listRecords', expect.objectContaining({ space: MEMBERS })],
-			['did:plc:admin', 'com.atproto.space.getDelegationToken', { space: MEMBERS }]
-		]);
-		expect(made()).toEqual([]);
-	});
-
-	it('says plainly that the link needs approving once more when nothing else may read the index', async () => {
-		approvedBefore();
-		calendar.anotherAppsCalendar('3lwikicalendar', WIKI_POLICY);
-		const on = turnOnMembersOnly(writer());
-		await expect(on).rejects.toMatchObject({ reason: 'calendar-index-not-granted' });
-		await expect(on).rejects.toThrow('Approve posting once more, then turn them on again.');
-		expect(made()).toEqual([]);
-		expect(await chosen()).toBeNull();
-	});
-
-	it('makes nothing when no one may read the index, or a calendar could not be checked', async () => {
-		calendar.state.indexReaders.clear();
-		const unread = turnOnMembersOnly(writer());
-		await expect(unread).rejects.toMatchObject({ reason: 'calendar-index-unread' });
-		await expect(unread).rejects.toThrow("The group host didn't let atmo see which calendars");
-		calendar.state.indexReaders.add('group');
-		calendar.anotherAppsCalendar('3lwikicalendar', WIKI_POLICY);
-		calendar.state.refuse.set('com.atproto.space.getSpace', new Response('', { status: 502 }));
-		await expect(turnOnMembersOnly(writer())).rejects.toMatchObject({
-			reason: 'calendar-space-unchecked'
-		});
-		expect(made()).toEqual([]);
-		expect(await chosen()).toBeNull();
-	});
-
-	it('notices a chosen calendar that is gone, and goes back to `self` without making one', async () => {
-		calendar.anotherAppsCalendar('3lwikicalendar', WIKI_POLICY);
-		await turnOnMembersOnly(writer());
-		calendar.state.spaces.delete(WIKI);
-		calendar.state.sent.length = 0;
-		expect(await readCalendarSpace(writer())).toEqual({
-			state: 'missing',
-			posters: [],
-			space: CALENDAR
-		});
-		expect(await chosen()).toBeNull();
-		expect(made()).toEqual([]);
-		await expect(
-			putMembersOnlyEvent(writer(), { rkey: 'r1', record: event('Supper') })
-		).rejects.toMatchObject({ reason: 'no-calendar-space' });
+		expect(made()).toHaveLength(1);
+		expect(made()[0][2]).toMatchObject({ skey: 'self', policy: policyJson(CALENDAR_POLICY) });
+		expect(calendar.state.spaces.get(calendarAt('3lwikicalendar'))?.policy).toEqual(OTHER_POLICY);
 	});
 });
 
@@ -754,36 +546,24 @@ describe('a public save over a members-only key', () => {
 		});
 	});
 
-	it('goes ahead under a key the space does not have, with no space, or, before any calendar is chosen, a link that may not read it', async () => {
+	it('goes ahead under a key the space does not have, or with no space', async () => {
 		calendar.state.events.set('r1', event('Supper'));
 		await expect(refuseMembersOnlyKey(writer(), 'r2')).resolves.toBeUndefined();
-		calendar.state.readers.clear();
-		await expect(refuseMembersOnlyKey(writer(), 'r1')).resolves.toBeUndefined();
 		calendar.state.policy = null;
 		await expect(refuseMembersOnlyKey(writer(), 'r1')).resolves.toBeUndefined();
 	});
 
-	it('is refused, once a calendar is chosen, for a link that may not read it', async () => {
-		await turnOnMembersOnly(writer());
+	it('goes ahead for a link that may not read the calendar, which could not have opened its events', async () => {
 		calendar.state.events.set('r1', event('Supper'));
-		// Approved before it asked to read the calendar, or its role's read taken away since.
+		// Approved before the calendar was made, or its role's read taken away since.
 		const reads = calendar.state.groupScope;
 		calendar.state.groupScope = reads
 			.split(' ')
 			.filter((s) => !s.startsWith('space:community.lexicon.calendar.collection'))
 			.join(' ');
-		for (const key of ['r1', 'r2']) {
-			await expect(refuseMembersOnlyKey(writer(), key)).rejects.toMatchObject({
-				reason: 'key-not-granted'
-			});
-		}
+		await expect(refuseMembersOnlyKey(writer(), 'r1')).resolves.toBeUndefined();
 		calendar.state.groupScope = reads;
 		calendar.state.readers.clear();
-		await expect(refuseMembersOnlyKey(writer(), 'r1')).rejects.toMatchObject({
-			reason: 'key-not-granted'
-		});
-		// A chosen calendar the host no longer has holds no event.
-		calendar.state.policy = null;
 		await expect(refuseMembersOnlyKey(writer(), 'r1')).resolves.toBeUndefined();
 	});
 

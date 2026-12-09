@@ -9,7 +9,7 @@ import type { FlatEventRecord } from '#lib/contrail.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import { RSVP_COLLECTION, type RsvpStatus } from '#lib/private-events/ids.js';
 import { holdsGuestGrant } from '#lib/private-events/scopes.js';
-import { membersOnlyEventUri } from '../calendar';
+import { calendarSpaceUri, membersOnlyEventUri } from '../calendar';
 import {
 	isUngranted,
 	readCalendarPrivacy,
@@ -17,7 +17,6 @@ import {
 	readOwnRsvp,
 	type CalendarPrivacy
 } from './calendar-read';
-import { chosenCalendar } from './calendar-choice';
 import { resolveGroup } from './group';
 import { allowedHostOrigin } from './host-api';
 import { personAt } from './host';
@@ -64,7 +63,7 @@ export async function readMembersOnlyEventPage(
 	rkey: string
 ): Promise<MembersOnlyEventPage | null> {
 	const reader = personAt(caller).reader(group);
-	const space = await chosenCalendar(group.did);
+	const space = calendarSpaceUri(group.did);
 	const event = await readMembersOnlyEvent(reader, group.did, rkey, space);
 	if (!event) return null;
 	const [viewerStatus, privacy] = await Promise.all([
@@ -81,11 +80,11 @@ export async function putMembersOnlyRsvp(
 	input: { rkey: string; status: RsvpStatus; cid: string | null }
 ): Promise<void> {
 	if (!holdsGuestGrant(caller.scope)) throw new RsvpRefused('no-grant');
-	const found = await Promise.all([pinnedGroup(groupDid), chosenCalendar(groupDid)]).catch((e) => {
-		console.error(`[groups] the calendar unread for an RSVP: ${errorKind(e)}`);
+	const group = await pinnedGroup(groupDid).catch((e) => {
+		console.error(`[groups] the group unread for an RSVP: ${errorKind(e)}`);
 		throw new RsvpRefused('unchecked');
 	});
-	const [group, space] = found;
+	const space = calendarSpaceUri(groupDid);
 	// At a host this site does not ask: there is no event there for it to answer.
 	if (!group) throw new RsvpRefused('no-event');
 	const reader = personAt(caller).reader(group);
@@ -117,7 +116,7 @@ export async function deleteMembersOnlyRsvp(
 ): Promise<void> {
 	if (!holdsGuestGrant(caller.scope)) throw new RsvpRefused('no-grant');
 	try {
-		await createSpaceRepo(caller).delete(await chosenCalendar(groupDid), RSVP_COLLECTION, rkey);
+		await createSpaceRepo(caller).delete(calendarSpaceUri(groupDid), RSVP_COLLECTION, rkey);
 	} catch (e) {
 		if (isRefusal(e, 'record-not-found')) return;
 		console.error(`[groups] a members-only RSVP not deleted: ${errorKind(e)}`);

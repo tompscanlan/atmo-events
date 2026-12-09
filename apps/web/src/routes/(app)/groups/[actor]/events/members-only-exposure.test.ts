@@ -8,7 +8,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import {
 	CALENDAR,
-	calendarAt,
 	fakeCalendar,
 	GROUP,
 	PINNED,
@@ -379,20 +378,17 @@ describe('a group at another group host', () => {
 	});
 });
 
-// The group uses a calendar a wiki made it first, where the wiki also writes records of its own,
-// and events of its own that are not valid ones.
-describe('a calendar another app made, which the group uses', () => {
-	const WIKI = calendarAt('3lwikicalendar');
+// Another app, a wiki, writes into the group's calendar too: records of its own, and events of
+// its own that are not valid ones.
+describe('the shared calendar, where another app writes too', () => {
 	const WIKI_EVENT = '3lwikisupper';
 	const BROKEN = '3lbroken';
 	const PAGE = '3lwikipage';
 
-	beforeEach(async () => {
-		const wiki = calendar.anotherAppsCalendar('3lwikicalendar', READY_POLICY);
-		await env.OAUTH_STATES.put(`group:calendar:${GROUP}`, WIKI);
-		wiki.events.set(WIKI_EVENT, event('Wiki supper'));
-		wiki.events.set(BROKEN, { $type: EVENT, name: 'No start' });
-		wiki.others.set(PAGE, {
+	beforeEach(() => {
+		calendar.state.events.set(WIKI_EVENT, event('Wiki supper'));
+		calendar.state.events.set(BROKEN, { $type: EVENT, name: 'No start' });
+		calendar.state.others.set(PAGE, {
 			collection: 'com.example.wiki.page',
 			value: { $type: 'com.example.wiki.page', name: 'Minutes', startsAt: '2099-01-01T00:00:00Z' }
 		});
@@ -424,13 +420,11 @@ describe('a calendar another app made, which the group uses', () => {
 			view: 'event',
 			eventData: {
 				name: 'Wiki supper',
-				uri: `${WIKI}/${GROUP}/${EVENT}/${WIKI_EVENT}`
+				uri: `${CALENDAR}/${GROUP}/${EVENT}/${WIKI_EVENT}`
 			}
 		});
 		const made = await answer(() => member(MADE_UP));
 		expect(made).toMatchObject({ status: 404 });
-		// The members-only event written to `self` before is not in the calendar the group uses.
-		for (const rkey of [BROKEN, PAGE, SECRET])
-			expect(await answer(() => member(rkey))).toEqual(made);
+		for (const rkey of [BROKEN, PAGE]) expect(await answer(() => member(rkey))).toEqual(made);
 	});
 });

@@ -1,8 +1,8 @@
 // A group's members-only events, written as the group into its calendar space at its group host,
-// never into its public repo, so they never reach the index or a public URL. Turning them on uses
-// a calendar space the group already has for its members, which another app may have made, or
-// else makes one, under the policy in ./calendar-policy.ts, which also says which calendars atmo
-// may use, and which of the group's roles may post there. The group's own records there are read
+// never into its public repo, so they never reach the index or a public URL. They go in the group's
+// calendar `self`, which atmo.garden shows too: turning them on uses it when the group has it, or
+// else makes it, under the policy in ./calendar-policy.ts, which also says when atmo may use it,
+// and which of the group's roles may post there. The group's own records there are read
 // and written with its session, as the package
 // reads and writes an account's own records in spaces: no credential, and no MAC, since the host
 // answering is the one that keeps them.
@@ -11,32 +11,16 @@ import {
 	isGroupsError,
 	isRefusal,
 	parsePublishedPolicy,
-	parseSpaceIndexEntry,
 	type GroupRole,
 	type GroupsError,
 	type SpaceRecord
 } from '@atmo-dev/groups';
-import {
-	membersSpaceUri,
-	SPACE_INDEX_COLLECTION,
-	SPACE_POLICY_COLLECTION
-} from '@atmo-dev/groups/ids';
+import { SPACE_POLICY_COLLECTION } from '@atmo-dev/groups/ids';
 import { createSpaceRepo } from '@atmo-dev/groups/space';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import { mainSchema as eventSchema } from '../../../lexicon-types/types/community/lexicon/calendar/event';
-import {
-	CALENDAR_SPACE_TYPE,
-	calendarSkeyOf,
-	calendarSpaceUri,
-	membersOnlyEventUri
-} from '../calendar';
+import { CALENDAR_SPACE_TYPE, calendarSpaceUri, membersOnlyEventUri } from '../calendar';
 import { GROUP_EVENT_COLLECTION, SELF_KEY } from '../ids';
-import {
-	chosenCalendar,
-	forgetCalendar,
-	rememberCalendar,
-	rememberedCalendar
-} from './calendar-choice';
 import { calendarPolicy, policyFit, postingRolesOf } from './calendar-policy';
 import { calendarPrivacy, type CalendarPrivacy } from './calendar-read';
 import type { GroupWriter } from './context';
@@ -57,20 +41,14 @@ const REFUSALS = {
 	'calendar-space-unusable':
 		"This group's calendar wasn't set up for atmo to post members-only events to, so the event was not saved.",
 	'calendar-space-not-granted':
-		'This group already has a calendar for its members, but its settings let no role post events to it from atmo, so atmo made no second one. An admin can allow it at the group host.',
+		'This group already has a calendar for its members, but its settings let no role post events to it from atmo. An admin can allow it at the group host.',
 	'calendar-space-public':
 		"This group's calendar can be read by more than its members, so atmo won't use it for members-only events. Nothing was turned on.",
-	'calendar-index-unread':
-		"The group host didn't let atmo see which calendars this group already has, so atmo made none rather than risk a second one.",
-	'calendar-index-not-granted':
-		"What you approved at the group host doesn't yet let atmo see which calendars this group already has, so atmo made none rather than risk a second one. Approve posting once more, then turn them on again.",
 	moved: 'This event is public, and a public event stays public. Nothing was saved.',
 	'members-only':
 		'This event is members-only, and a members-only event stays members-only. Nothing was saved.',
 	'key-unchecked':
 		"The group's calendar couldn't be checked for this event, so it was not saved. Try again shortly.",
-	'key-not-granted':
-		"What you approved at the group host doesn't let atmo read this group's members-only events, so it couldn't check this event's key, and the event was not saved. Approve posting once more, then save again.",
 	'reserved-key': 'A members-only event cannot be saved under that key. Nothing was saved.'
 } as const;
 
@@ -94,10 +72,6 @@ const groupRepo = (writer: GroupWriter) =>
 
 /** A space the host says is not there. */
 const isSpaceNotFound = (e: unknown) => isRefusal(e, 'space-not-found');
-
-/** A listing's answer for a repo with no records there: the group host's, as for a group that
- *  never listed a space. */
-const isNoRecords = (e: unknown) => isRefusal(e, 'record-not-found');
 
 /** A refusal of the session's grant, or of the approving person's roles, for a space: the group
  *  host's `ScopeMissing`, `NotAuthorized` or `Forbidden`. */
@@ -175,16 +149,10 @@ const shown = ({ state, posters, space }: CheckedSpace): CalendarSpace => ({
 	space
 });
 
-/** The group's calendar space for members-only events, checked at the host: the one chosen when
- *  they were turned on, or `self`. One chosen that the host no longer has is forgotten, so turning
- *  them on again looks afresh. Nothing is made by looking. */
+/** The group's calendar space for members-only events, `self`, checked at the host. Nothing is
+ *  made by looking. */
 export async function readCalendarSpace(writer: GroupWriter): Promise<CalendarSpace> {
-	const own = calendarSpaceUri(writer.did);
-	const remembered = await rememberedCalendar(writer.did);
-	const found = await checkSpace(writer, remembered ?? own);
-	if (found.state !== 'missing' || !remembered) return shown(found);
-	await forgetCalendar(writer.did);
-	return remembered === own ? shown(found) : shown(await checkSpace(writer, own));
+	return shown(await checkSpace(writer, calendarSpaceUri(writer.did)));
 }
 
 export async function calendarSpaceState(writer: GroupWriter): Promise<CalendarSpaceState> {
@@ -201,7 +169,7 @@ export async function membersOnlyOnApproval(
 	caller: CallerSession,
 	group: PinnedGroup
 ): Promise<'ready' | 'no-role' | null> {
-	const space = await chosenCalendar(group.did);
+	const space = calendarSpaceUri(group.did);
 	const [published, roles] = await Promise.all([
 		personAt(caller).reader(group).get({
 			space,
@@ -220,113 +188,26 @@ export async function membersOnlyOnApproval(
 	return roles.some((role) => fit.posters.includes(role)) ? 'ready' : 'no-role';
 }
 
-/** How many of the group's calendar spaces turning members-only events on looks at, at most. */
-export const MAX_CALENDAR_CANDIDATES = 20;
-
-/** The group's calendar spaces its index lists, each with when it was listed: the spec's index, the
- *  `org.atgrp.space` records in its members space, which leaves out a space whose policy is
- *  `unlisted`. Read as the group first, whose scope reads it once approved for it, then with the
- *  person's own sign-in, which a member reads it with. Refused when neither may read it, saying so
- *  plainly when the link's scope is what lacks it (the group host's own `ScopeMissing`); an outage
- *  throws. */
-async function indexedCalendars(
-	writer: GroupWriter,
-	person: CallerSession | null
-): Promise<Map<string, string>> {
-	const calendars = (entries: { space: string; createdAt: string }[]) => {
-		const found = new Map<string, string>();
-		for (const { space, createdAt } of entries) {
-			if (calendarSkeyOf(space, writer.did) !== null && !found.has(space))
-				found.set(space, createdAt);
-		}
-		return found;
-	};
-	// Whether the link's own scope lacks the read, which approving once more would fix.
-	let notGranted: boolean;
-	try {
-		return calendars(await groupClient(writer).listSpaces());
-	} catch (e) {
-		if (isNoRecords(e)) return new Map();
-		if (!isNotGranted(e) && !isRefusal(e)) throw e;
-		notGranted = isGroupsError(e, 'reauthorize');
-	}
-	if (person) {
-		try {
-			const { records } = await personAt(person)
-				.reader({ did: writer.did, origin: writer.origin })
-				.list({
-					space: membersSpaceUri(writer.did),
-					repo: writer.did,
-					collection: SPACE_INDEX_COLLECTION
-				});
-			return calendars(records.flatMap((record) => parseSpaceIndexEntry(record.value) ?? []));
-		} catch (e) {
-			if (isNoRecords(e)) return new Map();
-			if (!isNotGranted(e) && !isRefusal(e)) throw e;
-		}
-	}
-	throw new GroupEventRefused(notGranted ? 'calendar-index-not-granted' : 'calendar-index-unread');
-}
-
-/** `self` first, then the oldest listed: the one this site would have made, else the first made. */
-function candidates(groupDid: string, indexed: Map<string, string>): string[] {
-	const own = calendarSpaceUri(groupDid);
-	const time = (space: string) => Date.parse(indexed.get(space) ?? '') || Number.POSITIVE_INFINITY;
-	const others = [...indexed.keys()]
-		.filter((space) => space !== own)
-		.sort((a, b) => time(a) - time(b) || (a < b ? -1 : a > b ? 1 : 0));
-	return [own, ...others].slice(0, MAX_CALENDAR_CANDIDATES);
-}
-
-/** Turns members-only events on: with a calendar space the group already has, private, that its
- *  members read and some role may post events to as the group (`self` first, else the oldest the
- *  group's index lists); or else with one made here, keyed `self`. The one used is remembered for
- *  every later read and write. A calendar its members read whose policy lets no role post is not
- *  passed over for a second one: it is remembered, so the page says so, and this is refused. A
- *  public calendar, or one members cannot read, is no calendar for members-only events, and is
- *  left as it is; when the group's `self` calendar is public, so that none can be made, this is
- *  refused. Never changes a policy, and never deletes a space: one made here lets `admin`, and each
- *  role then able to post the group's public events, post there; a role made later is not added.
- *  `person`, the one turning them on, reads the index with their own sign-in when the link may
- *  not. A `self` space already there is taken as made, so turning them on again finishes what
- *  stopped partway; this is refused, and nothing remembered, unless it is then ready.
- *
- *  The calendar already chosen is kept while it is still ready, whatever else the group has made
- *  since: the group's members-only events and their RSVPs are there, and choosing another would
- *  leave them behind. It is chosen again only once it is gone or no longer ready. */
-export async function turnOnMembersOnly(
-	writer: GroupWriter,
-	person: CallerSession | null = null
-): Promise<CalendarSpace> {
-	const remembered = await rememberedCalendar(writer.did);
-	if (remembered) {
-		const kept = await checkSpace(writer, remembered);
-		if (kept.state === 'unchecked') throw new GroupEventRefused('calendar-space-unchecked');
-		if (kept.state === 'ready') return shown(kept);
-	}
-	const indexed = await indexedCalendars(writer, person);
-	const checked: CheckedSpace[] = [];
-	for (const space of candidates(writer.did, indexed)) {
-		const found = await checkSpace(writer, space);
-		if (found.state === 'unchecked') throw new GroupEventRefused('calendar-space-unchecked');
-		if (found.state !== 'missing') checked.push(found);
-	}
-	const usable = checked.find((found) => found.state === 'ready');
-	if (usable) {
-		await rememberCalendar(writer.did, usable.space);
-		return shown(usable);
-	}
-	const ungranted = checked.find((found) => found.state === 'unusable' && found.membersRead);
-	if (ungranted) {
-		await rememberCalendar(writer.did, ungranted.space);
-		throw new GroupEventRefused('calendar-space-not-granted');
-	}
+/** Turns members-only events on: with the group's calendar `self` when it has one, private, that
+ *  its members read and some role may post events to as the group; or else with one made here,
+ *  under that key. One its members read whose policy lets no role post is refused, and so is one
+ *  anyone may read, or that members cannot read: each is left as it is. Never changes a policy,
+ *  and never deletes a space: one made here lets `admin`, and each role then able to post the
+ *  group's public events, post there; a role made later is not added. One already there is taken
+ *  as made, so turning them on again finishes what stopped partway; this is refused unless it is
+ *  then ready. */
+export async function turnOnMembersOnly(writer: GroupWriter): Promise<CalendarSpace> {
 	const own = calendarSpaceUri(writer.did);
-	// A `self` calendar anyone may read is one atmo would have to post into, since it cannot make
-	// another under that key: members-only events never go into a public space, so nothing is
-	// turned on, and nothing is remembered.
-	if (checked.some((found) => found.space === own && found.state === 'readable')) {
-		throw new GroupEventRefused('calendar-space-public');
+	const found = await checkSpace(writer, own);
+	if (found.state === 'ready') return shown(found);
+	if (found.state === 'unchecked') throw new GroupEventRefused('calendar-space-unchecked');
+	// A calendar anyone may read is one atmo would have to post into, since it cannot make another
+	// under that key: members-only events never go into a public space, so nothing is turned on.
+	if (found.state === 'readable') throw new GroupEventRefused('calendar-space-public');
+	if (found.state === 'unusable') {
+		throw new GroupEventRefused(
+			found.membersRead ? 'calendar-space-not-granted' : 'calendar-space-unusable'
+		);
 	}
 	// The roles that may post the group's public events may post its members-only ones too. Unread,
 	// the space is made for admins alone.
@@ -340,7 +221,6 @@ export async function turnOnMembersOnly(
 	if (made.state === 'readable') throw new GroupEventRefused('calendar-space-public');
 	// One already there that members may not use, or one not seen since: nothing is on yet.
 	if (made.state !== 'ready') throw new GroupEventRefused(SPACE_REFUSALS[made.state]);
-	await rememberCalendar(writer.did, own);
 	return shown(made);
 }
 
@@ -395,23 +275,19 @@ export async function putMembersOnlyEvent(
 
 /** Before a public save: refused when the calendar space already has a members-only event under
  *  `rkey`, which stays members-only, so no public copy is made under its key. A group with no
- *  calendar space has none to find, nor has a link that may not read one before any is chosen.
- *  Fails closed otherwise: once a calendar is chosen, a link that may not read it may not save. */
+ *  calendar space has none to find. A link that may not read the calendar goes ahead: it could not
+ *  have opened a members-only event to save it as public, and its role is one the calendar keeps
+ *  out. Fails closed in an outage. */
 export async function refuseMembersOnlyKey(writer: GroupWriter, rkey: string): Promise<void> {
-	const remembered = await rememberedCalendar(writer.did);
 	let found: SpaceRecord | null;
 	try {
 		found = await groupRepo(writer).get(
-			remembered ?? calendarSpaceUri(writer.did),
+			calendarSpaceUri(writer.did),
 			GROUP_EVENT_COLLECTION,
 			rkey
 		);
 	} catch (e) {
-		if (isSpaceNotFound(e)) return;
-		if (isNotGranted(e)) {
-			if (!remembered) return;
-			throw new GroupEventRefused('key-not-granted');
-		}
+		if (isSpaceNotFound(e) || isNotGranted(e)) return;
 		if (isLinkBroken(e)) throw e;
 		console.error(`[groups] a public event's key could not be checked: ${errorKind(e)}`);
 		throw new GroupEventRefused('key-unchecked');
@@ -422,7 +298,7 @@ export async function refuseMembersOnlyKey(writer: GroupWriter, rkey: string): P
 /** The host answers the same for an event already gone. Members' RSVPs to it stay in their own
  *  repos, answering nothing. */
 export async function deleteMembersOnlyEvent(writer: GroupWriter, rkey: string): Promise<void> {
-	await groupRepo(writer).delete(await chosenCalendar(writer.did), GROUP_EVENT_COLLECTION, rkey);
+	await groupRepo(writer).delete(calendarSpaceUri(writer.did), GROUP_EVENT_COLLECTION, rkey);
 }
 
 /** A members-only event as stored, read as the group, for its edit page; null when it is not
@@ -433,7 +309,7 @@ export async function readMembersOnlyEventAsGroup(
 ): Promise<SpaceRecord | null> {
 	try {
 		return await groupRepo(writer).get(
-			await chosenCalendar(writer.did),
+			calendarSpaceUri(writer.did),
 			GROUP_EVENT_COLLECTION,
 			rkey
 		);
@@ -448,7 +324,7 @@ export async function readMembersOnlyEventAsGroup(
  *  group's own record. `unknown`, never a throw, when it could not be read. */
 export async function calendarPrivacyAsGroup(writer: GroupWriter): Promise<CalendarPrivacy> {
 	try {
-		const space = await chosenCalendar(writer.did);
+		const space = calendarSpaceUri(writer.did);
 		const published = await groupRepo(writer).get(space, SPACE_POLICY_COLLECTION, SELF_KEY);
 		return calendarPrivacy(published?.value ?? null);
 	} catch (e) {

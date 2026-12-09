@@ -7,9 +7,9 @@ import { isRefusal, type SpaceReader } from '@atmo-dev/groups';
 import type { FlatEventRecord } from '#lib/contrail.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import { RSVP_COLLECTION } from '#lib/private-events/ids.js';
-import { CALENDAR_SPACE_TYPE, calendarSkeyOf, membersOnlyEventUri } from '../calendar';
+import { CALENDAR_SPACE_TYPE, calendarSpaceUri, membersOnlyEventUri } from '../calendar';
+import { SELF_KEY } from '../ids';
 import { readMembersOnlyEvent } from './calendar-read';
-import { chosenCalendar } from './calendar-choice';
 import { resolveGroup } from './group';
 import { allowedHostOrigin } from './host-api';
 import { personAt } from './host';
@@ -54,14 +54,15 @@ async function ownAnswers(reader: SpaceReader, space: string, memberDid: string)
 	}
 }
 
-/** Theirs in one group's calendar, the one the group uses, as the event's own page reads it. */
+/** Theirs in one group's calendar, `self`, as the event's own page reads it. */
 async function inGroup(
 	caller: CallerSession,
 	groupDid: string,
 	key: string
 ): Promise<MyGroupEvent[]> {
-	const [space, group] = await Promise.all([chosenCalendar(groupDid), resolveGroup(groupDid)]);
-	if (calendarSkeyOf(space, groupDid) !== key) return [];
+	if (key !== SELF_KEY) return [];
+	const space = calendarSpaceUri(groupDid);
+	const group = await resolveGroup(groupDid);
 	// At a host this site does not ask, there is no event for anyone here, as on its page.
 	const origin = group ? allowedHostOrigin(group.pds) : null;
 	if (!group || !origin) return [];

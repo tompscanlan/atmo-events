@@ -18,9 +18,8 @@ import type { FlatEventRecord } from '#lib/contrail.js';
 import { RSVP_COLLECTION, RSVP_STATUSES, type RsvpStatus } from '#lib/private-events/ids.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import { mainSchema as eventSchema } from '../../../lexicon-types/types/community/lexicon/calendar/event';
-import { eventCalendarSpace, membersOnlyEventUri } from '../calendar';
+import { calendarSpaceUri, eventCalendarSpace, membersOnlyEventUri } from '../calendar';
 import { GROUP_EVENT_COLLECTION, SELF_KEY } from '../ids';
-import { chosenCalendar } from './calendar-choice';
 import type { GroupWriter } from './context';
 import { personAt } from './host';
 import { isPermissionRefusal, type PinnedGroup } from './person';
@@ -185,7 +184,7 @@ export async function listMembersOnlyEvents(
 	holder: GroupWriter | CallerSession,
 	group: PinnedGroup
 ): Promise<MembersOnlyList | null> {
-	const space = await chosenCalendar(group.did);
+	const space = calendarSpaceUri(group.did);
 	const reads = calendarReads(holder, group, space);
 	// Never a throw: `unknown` when it could not be read.
 	const privacy = reads.privacy();

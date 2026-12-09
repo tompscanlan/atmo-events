@@ -20,7 +20,7 @@ import {
 	MY_GROUPS_SCOPE,
 	PARTICIPATE_SET_SCOPE
 } from '@atmo-dev/groups';
-import { GET_ACTOR_GROUPS, GET_JOIN_REQUEST, membersSpaceUri } from '@atmo-dev/groups/ids';
+import { GET_ACTOR_GROUPS, GET_JOIN_REQUEST } from '@atmo-dev/groups/ids';
 import { GUEST_SCOPE, GUEST_SCOPES, holdsGuestGrant } from '../private-events/scopes.ts';
 import { CALENDAR_SPACE_TYPE } from './calendar.ts';
 import { GROUP_EVENT_COLLECTION } from './ids.ts';
@@ -120,25 +120,22 @@ export const grantsRepoWrites = holdsRepoWrites;
 
 // ---- members-only events, as the group ----
 
-/** A read of the group's members space, for its index of its spaces, the `org.atgrp.space` records
- *  there, to see which calendars it already has before turning members-only events on. Read only.
- *  A read of a space is of all of it, so the host's approval page shows it as what it is: a read of
- *  the members space, the roster too. Keyed `self`, as every members-space scope here is. The host
- *  keeps it for a member whose roles read the members space, which every member's do. */
-export const GROUP_SPACE_INDEX_SCOPE = GROUP_MEMBERS_READ_SCOPE;
+/** A read of the group's members space, for the group's roles there: which of them post its public
+ *  events, so the calendar made here lets them post its members-only ones too, and which one every
+ *  member holds. Read only. A read of a space is of all of it, so the host's approval page shows it
+ *  as what it is: a read of the members space, the roster too. Keyed `self`, as every
+ *  members-space scope here is. The host keeps it for a member whose roles read the members space,
+ *  which every member's do. */
+export const GROUP_ROLES_READ_SCOPE = GROUP_MEMBERS_READ_SCOPE;
 
-/** Whether a granted scope reads the group's index of its spaces: a members-space read. */
-export function grantsSpaceIndexRead(scope: string, groupDid: string): boolean {
-	return holdsSpace(scope, { space: membersSpaceUri(groupDid), self: groupDid, action: 'read' });
-}
-
-/** The group's calendar spaces at any key: the one used may be one another app made, under a key
- *  of its own, and a client's metadata names its scopes once for every group. Both name no key, so
- *  every scope for the type names the same one, as the host's approval page needs. */
+/** The group's calendar spaces, named with no key: a client's metadata names its scopes once for
+ *  every group, and every scope for the type names the same one, as the host's approval page
+ *  needs. atmo uses the calendar `self`; the host still refuses a write anywhere the policy does
+ *  not allow it. */
 const CALENDAR_ANY_KEY = `space:${CALENDAR_SPACE_TYPE}?authority=self`;
 
 /** Making the group's calendar space, and its events there, read, written and deleted as the group;
- *  and reading which calendar spaces the group has, before making one. Making it names `read`,
+ *  and reading the group's roles, before making one. Making it names `read`,
  *  since a space scope naming no action grants every write to every collection its type declares.
  *  Its own type only, not every space (`space:*`). The host keeps the second only while one of the
  *  group's calendar spaces is there at the approval whose own policy lets the approving person's
@@ -147,7 +144,7 @@ const CALENDAR_ANY_KEY = `space:${CALENDAR_SPACE_TYPE}?authority=self`;
 export const MEMBERS_ONLY_SCOPES: readonly string[] = [
 	`${CALENDAR_ANY_KEY}&action=read&manage=create`,
 	`${CALENDAR_ANY_KEY}&collection=${GROUP_EVENT_COLLECTION}&action=read&action=create&action=update&action=delete`,
-	GROUP_SPACE_INDEX_SCOPE
+	GROUP_ROLES_READ_SCOPE
 ];
 
 /** The keys a granted scope's space grants name, each one a key a calendar grant may be read at,
@@ -184,8 +181,6 @@ export interface MembersOnlyAbilities {
 	turnOnMembersOnly: boolean;
 	/** Read, post, edit and delete the group's members-only events. */
 	membersOnly: boolean;
-	/** Read which calendars the group already has, before turning them on. */
-	readSpaceIndex: boolean;
 }
 
 export function grantsMembersOnly(scope: string, groupDid: string): MembersOnlyAbilities {
@@ -202,8 +197,7 @@ export function grantsMembersOnly(scope: string, groupDid: string): MembersOnlyA
 			event('create'),
 			event('update'),
 			event('delete')
-		),
-		readSpaceIndex: grantsSpaceIndexRead(scope, groupDid)
+		)
 	};
 }
 

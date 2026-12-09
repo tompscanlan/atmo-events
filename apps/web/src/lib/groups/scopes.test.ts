@@ -42,8 +42,7 @@ describe('what a group session may do, by the scope its host granted', () => {
 		expect(groupAbilities(scope.join(' '), GROUP)).toEqual({
 			post: true,
 			turnOnMembersOnly: true,
-			membersOnly: true,
-			readSpaceIndex: true
+			membersOnly: true
 		});
 	});
 
@@ -61,21 +60,8 @@ describe('what a group session may do, by the scope its host granted', () => {
 		expect(groupAbilities(`atproto ${META_READ} ${eventsRead}`, GROUP)).toEqual({
 			post: false,
 			turnOnMembersOnly: false,
-			membersOnly: false,
-			readSpaceIndex: false
+			membersOnly: false
 		});
-	});
-
-	it('takes any read of the members space as a read of its index, which a read of a space is', () => {
-		const read = (query: string) =>
-			groupAbilities(`atproto ${META_READ} space:org.atgrp.members?${query}`, GROUP).readSpaceIndex;
-		const at = `authority=${GROUP}&skey=self`;
-		expect(read(`${at}&action=read`)).toBe(true);
-		// Named to the index's collection, or to another.
-		expect(read(`${at}&collection=org.atgrp.space&action=read`)).toBe(true);
-		expect(read(`${at}&collection=org.atgrp.other&action=read`)).toBe(true);
-		expect(read(`authority=did:plc:other&skey=self&action=read`)).toBe(false);
-		expect(read(`${at}&action=read_self`)).toBe(false);
 	});
 
 	it("recognises the calendar's grants when the host names them to the calendar's own key", () => {

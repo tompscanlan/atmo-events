@@ -9,8 +9,7 @@ export const CALENDAR_SPACE_TYPE = PRIVATE_CALENDAR_TYPE;
 
 /** One calendar space a group: who may read it is decided by role, so every members-only event
  *  shares it, where a private event has a space of its own for its own guest list. Keyed `self`,
- *  as the group's other spaces are, when atmo makes it; another app that made the group a calendar
- *  first may have given it any key, and that one is used instead (./server/calendar-choice.ts). */
+ *  as the group's other spaces are, and as atmo.garden keeps the same calendar. */
 export function calendarSpaceUri(groupDid: string, skey?: string): string {
 	return spaceUri(groupDid, CALENDAR_SPACE_TYPE, skey);
 }

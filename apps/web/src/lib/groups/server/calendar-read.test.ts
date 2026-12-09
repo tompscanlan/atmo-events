@@ -4,7 +4,6 @@ import { recordCid } from '@atmo-dev/groups/space';
 import { memoryKV } from './__fixtures__/kv';
 import {
 	CALENDAR,
-	calendarAt,
 	event,
 	fakeCalendar,
 	GROUP,
@@ -238,32 +237,22 @@ describe("a group's members-only events", () => {
 		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBeNull();
 	});
 
-	it("are read from the calendar the group uses, another app's, skipping all that is not a valid event of the group's", async () => {
-		const WIKI = calendarAt('3lwikicalendar');
-		const wiki = calendar.anotherAppsCalendar('3lwikicalendar', READY_POLICY);
-		await env.OAUTH_STATES.put(`group:calendar:${GROUP}`, WIKI);
+	it("skip all in the shared calendar that is not a valid event of the group's", async () => {
 		calendar.state.readers.add(BOB);
-		calendar.state.events.set('mine', event('In self, not used'));
-		wiki.events.set('w1', event('Wiki supper'));
-		// What the other app writes there besides events, and events it wrote wrong.
-		wiki.others.set('page1', {
+		calendar.state.events.set('w1', event('Supper'));
+		// What another app writes there besides events, and events it wrote wrong.
+		calendar.state.others.set('page1', {
 			collection: 'com.example.wiki.page',
 			value: { $type: 'com.example.wiki.page', title: 'Minutes', startsAt: '2099-01-01T00:00:00Z' }
 		});
-		wiki.events.set('w2', { $type: 'community.lexicon.calendar.event', name: 'No start' });
-		wiki.events.set('w3', { ...event('Bad start'), startsAt: 7 });
-		wiki.events.set('w4', { ...event('Bad mode'), mode: { not: 'a string' } });
-		wiki.events.set('w5', { ...event('Not a record type'), $type: 'com.example.wiki.page' });
+		calendar.state.events.set('w2', { $type: 'community.lexicon.calendar.event', name: 'No start' });
+		calendar.state.events.set('w3', { ...event('Bad start'), startsAt: 7 });
+		calendar.state.events.set('w4', { ...event('Bad mode'), mode: { not: 'a string' } });
+		calendar.state.events.set('w5', { ...event('Not a record type'), $type: 'com.example.wiki.page' });
 		const list = await listMembersOnlyEvents(bob(), PINNED);
 		expect(list?.events.map((e) => [e.rkey, e.uri])).toEqual([
-			['w1', `${WIKI}/${GROUP}/community.lexicon.calendar.event/w1`]
+			['w1', `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/w1`]
 		]);
-		expect(calendar.state.sent).toEqual([
-			[BOB, 'com.atproto.space.getDelegationToken', { space: WIKI }]
-		]);
-		for (const rkey of ['w2', 'w3', 'w4', 'w5', 'page1']) {
-			expect(await readMembersOnlyEvent(reader(), GROUP, rkey, WIKI)).toBeNull();
-		}
 	});
 
 	it('keep only those not over yet, soonest first', () => {

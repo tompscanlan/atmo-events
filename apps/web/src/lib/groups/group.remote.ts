@@ -2,7 +2,6 @@ import { error } from '@sveltejs/kit';
 import { isGroupsError } from '@atmo-dev/groups';
 import { command, getRequestEvent } from '$app/server';
 import * as v from 'valibot';
-import { callerSession } from '#lib/private-events/server/caller.js';
 import { EVENT_PLACEMENTS } from './event-placement';
 import { GROUP_EVENT_COLLECTION } from './ids';
 import { ROLE_REFUSED } from './refusals';
@@ -144,20 +143,16 @@ export const deleteGroupEvent = command(
 	}
 );
 
-/** Uses the calendar space the group already has for its members, or makes one. A link approved
+/** Uses the group's calendar `self` when it has one for its members, or makes it. A link approved
  *  before there was one then needs approving once more before it may post there: the host gives a
- *  link no scope for a space that was not there at its approval. The person's own sign-in, beside
- *  the link, may read which calendars the group has. Only a link whose scope may make the calendar,
- *  as the page offers the control: choosing which calendar the group's members-only events go to
- *  is a change for the whole group, which the host does not check, since it is only reads and a
- *  note kept here. */
+ *  link no scope for a space that was not there at its approval. Only a link whose scope may make
+ *  the calendar, as the page offers the control. */
 export const turnOnMembersOnlyEvents = command(
 	v.object({ groupDid: didSchema }),
 	async ({ groupDid }) => {
 		const { writer, can } = await requireLinkedAbilities(groupDid, callerDid());
 		if (!can.turnOnMembersOnly) error(403, NO_TURN_ON);
-		const person = await callerSession(getRequestEvent().locals.session ?? null);
-		await turnOnMembersOnly(writer, person).catch((e) => {
+		await turnOnMembersOnly(writer).catch((e) => {
 			// The host turned the calendar or its policy down as asked, by a name of its own.
 			if (isGroupsError(e, 'refused') && e.status === 400) {
 				error(409, "The group host didn't take the group's calendar. Nothing was turned on.");
