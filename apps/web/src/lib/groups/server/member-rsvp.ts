@@ -34,6 +34,8 @@ const REFUSALS = {
 	'no-event': "This event isn't there for you anymore, so nothing was saved.",
 	changed: 'This event changed since you opened it. Reload to see the latest, then RSVP again.',
 	unchecked: "Your RSVP couldn't be saved just now. Try again shortly.",
+	'not-private':
+		"This event's calendar isn't members-only anymore, so atmo won't save your RSVP there.",
 	refused: "Your server didn't take the change, so nothing changed."
 } as const;
 
@@ -150,12 +152,19 @@ export async function putMembersOnlyRsvp(
 	if (!event?.cid) throw new RsvpRefused('no-event');
 	if (input.cid !== event.cid) throw new RsvpRefused('changed');
 	// Their answer already there, which another app may have keyed its own way: changed in place, so
-	// they keep one answer, which both apps read as theirs.
-	const answers = await readOwnAnswers(reader, groupDid, caller.did, space).catch((e) => {
-		if (isUngranted(e)) throw new RsvpRefused('no-grant');
-		console.error(`[groups] a member's answers unread for an RSVP: ${errorKind(e)}`);
-		throw new RsvpRefused('unchecked');
-	});
+	// they keep one answer, which both apps read as theirs. And the calendar's policy as published
+	// now: an answer goes in only while the calendar is for its members alone, since it says who is
+	// going to what to whoever may read it.
+	const [answers, privacy] = await Promise.all([
+		readOwnAnswers(reader, groupDid, caller.did, space).catch((e) => {
+			if (isUngranted(e)) throw new RsvpRefused('no-grant');
+			console.error(`[groups] a member's answers unread for an RSVP: ${errorKind(e)}`);
+			throw new RsvpRefused('unchecked');
+		}),
+		readCalendarPrivacy(reader, groupDid, space)
+	]);
+	if (privacy === 'public') throw new RsvpRefused('not-private');
+	if (privacy !== 'private') throw new RsvpRefused('unchecked');
 	// Past the most read, their answer may be among those left, and a second one would be written.
 	if (answers.cutOff) throw new RsvpRefused('unchecked');
 	const key = answers.byEvent.get(input.rkey)?.[0]?.key ?? input.rkey;

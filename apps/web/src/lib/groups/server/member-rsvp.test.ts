@@ -138,6 +138,33 @@ describe("a member's RSVP to a members-only event", () => {
 		expect(writes()).toEqual([]);
 	});
 
+	it("is refused, unsent, once the event's calendar is not for members alone, and still taken back", async () => {
+		const cid = await shownCid();
+		await putMembersOnlyRsvp(bob(), GROUP, { rkey: 'r1', status: 'going', cid });
+		calendar.state.sent.length = 0;
+		calendar.state.policy = { ...READY_POLICY, publicRead: true };
+		await expect(
+			putMembersOnlyRsvp(bob(), GROUP, { rkey: 'r1', status: 'interested', cid })
+		).rejects.toMatchObject({ reason: 'not-private' });
+		// Its policy unread: not taken for private.
+		calendar.state.policy = READY_POLICY;
+		mocks.networkFetch.mockImplementation((input, init) =>
+			String(input).includes('getRecord') &&
+			decodeURIComponent(String(input)).includes('collection=com.atproto.space.policy')
+				? Promise.resolve(new Response('', { status: 502 }))
+				: calendar.fetch(input, init)
+		);
+		await expect(
+			putMembersOnlyRsvp(bob(), GROUP, { rkey: 'r1', status: 'interested', cid })
+		).rejects.toMatchObject({ reason: 'unchecked' });
+		mocks.networkFetch.mockImplementation(calendar.fetch);
+		expect(writes().filter(([, nsid]) => nsid === 'com.atproto.space.putRecord')).toEqual([]);
+		// Taking an answer back stays open, whatever the policy says.
+		calendar.state.policy = { ...READY_POLICY, publicRead: true };
+		await deleteMembersOnlyRsvp(bob(), GROUP, 'r1');
+		expect(calendar.state.rsvps.size).toBe(0);
+	});
+
 	it("shows the event's calendar as no longer private once anyone may read it", async () => {
 		calendar.state.policy = { ...READY_POLICY, publicRead: true };
 		const page = await readMembersOnlyEventPage(bob(), PINNED, 'r1');

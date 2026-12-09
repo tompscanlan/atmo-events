@@ -98,7 +98,9 @@ export async function load({ params, locals, url, setHeaders }) {
 		...base,
 		view: 'event' as const,
 		pageTitle: event.name,
-		eventData: event,
+		// Answers are taken only while its calendar is for members alone: past that, the page shows
+		// a member's own answer to take back, and offers no new one.
+		eventData: privacy === 'private' ? event : { ...event, rsvpExpected: false },
 		description: parseEventDescription(event),
 		actorDid: group.did,
 		rkey: params.rkey,

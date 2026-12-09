@@ -127,6 +127,30 @@ describe("a members-only event's page", () => {
 		expect(setHeaders).toHaveBeenCalledWith({ 'cache-control': 'no-store' });
 	});
 
+	it('offers no new RSVP once its calendar is not for members alone, and keeps theirs to take back', async () => {
+		group({ member: true });
+		const viewer = { did: BOB, scope: `atproto ${GUEST_SCOPE}` };
+		expect(await answer(viewer)).toMatchObject({ eventData: { name: 'Supper' } });
+		expect(((await answer(viewer)) as { eventData: object }).eventData).not.toHaveProperty(
+			'rsvpExpected'
+		);
+		for (const privacy of ['public', 'unknown']) {
+			mocks.readPage.mockResolvedValueOnce({
+				event: { ...EVENT, rkey: RKEY, did: GROUP, uri: 'u', cid: 'c' },
+				viewerStatus: 'going',
+				privacy,
+				attendees: GOING,
+				answersPartial: false
+			});
+			expect(await answer(viewer)).toMatchObject({
+				calendarPrivacy: privacy,
+				// The kit's RSVP box then shows only an answer already there, with Remove.
+				eventData: { name: 'Supper', rsvpExpected: false },
+				viewerRsvpStatus: 'going'
+			});
+		}
+	});
+
 	it('shows it to someone whose link may post them, read as the group', async () => {
 		group({ member: null, linked: { can: { membersOnly: true } } });
 		mocks.requireGroupWriter.mockResolvedValue({ did: GROUP, handle: vi.fn() });
