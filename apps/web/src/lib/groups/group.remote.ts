@@ -1,20 +1,28 @@
 import { error } from '@sveltejs/kit';
+import { isGroupsError } from '@atmo-dev/groups';
 import { command, getRequestEvent } from '$app/server';
 import * as v from 'valibot';
+import { callerSession } from '#lib/private-events/server/caller.js';
 import { EVENT_PLACEMENTS } from './event-placement';
 import { GROUP_EVENT_COLLECTION } from './ids';
 import { ROLE_REFUSED } from './refusals';
-import { GROUP_NOT_FOUND, requireGroupWriter, requireStoredLink } from './server/context';
+import {
+	GROUP_NOT_FOUND,
+	requireGroupWriter,
+	requireLinkedAbilities,
+	requireStoredLink
+} from './server/context';
 import { requireGroupsEnabled } from './server/enabled';
 import {
 	deleteMembersOnlyEvent,
 	GroupEventRefused,
 	putMembersOnlyEvent,
-	refuseMembersOnlyKey
+	refuseMembersOnlyKey,
+	turnOnMembersOnly
 } from './server/group-events';
 import { notifyIndex } from './server/group';
 import { clearRoleDropNote } from './server/role-note';
-import { unlinkGroup } from './server/sign-in';
+import { notePostRefused, unlinkGroup } from './server/sign-in';
 import { isLinkBroken, isRoleRefused, xrpc, xrpcBlob } from './server/xrpc';
 
 const didSchema = v.pipe(v.string(), v.regex(/^did:[a-z]+:[a-zA-Z0-9._:%-]{1,2048}$/));
@@ -28,6 +36,7 @@ function callerDid(): string | null {
 
 const RELINK =
 	"Posting for this group stopped working at the group host. Approve it again from the group's page.";
+const NO_TURN_ON = "Your role in this group doesn't let you turn on members-only events.";
 
 /** A refusal from the group's host, as a 403 whose words the page shows; any other failure is
  *  `outage`, a 502, which says nothing of what the host answered. */
@@ -39,21 +48,32 @@ function refusedOr(outage: string) {
 	};
 }
 
-/** As `refusedOr`, for a public post, edit or upload: refused for the role, the link can't post,
- *  so it is dropped, as Unlink does. Once an admin changes the role, the person approves afresh. */
+/** As `refusedOr`, for a public post, edit or upload: refused for the role, the link stops
+ *  offering public posting. It is kept while it may still post members-only events or turn them
+ *  on; with nothing left it is dropped, as Unlink does, and once an admin changes the role the
+ *  person approves afresh. */
 function postRefusedOr(groupDid: string, outage: string) {
 	return async (e: unknown): Promise<never> => {
 		const personDid = callerDid();
 		if (isRoleRefused(e) && personDid) {
-			// A link that could not be removed now still answers as refused for the role.
+			// A link that could not be changed now still answers as refused for the role.
 			try {
-				await unlinkGroup(groupDid, personDid);
+				await stopPublicPosting(groupDid, personDid);
 			} catch (failed) {
-				console.warn(`[groups] ${groupDid}: a link refused for its role was not removed:`, failed);
+				console.warn(`[groups] ${groupDid}: a link refused for its role was not changed:`, failed);
 			}
 		}
 		return refusedOr(outage)(e);
 	};
+}
+
+async function stopPublicPosting(groupDid: string, personDid: string): Promise<void> {
+	const can = await requireLinkedAbilities(groupDid, personDid).then(
+		(link) => link.can,
+		() => null
+	);
+	if (can?.membersOnly || can?.turnOnMembersOnly) await notePostRefused(groupDid, personDid);
+	else await unlinkGroup(groupDid, personDid);
 }
 
 export const unlinkGroupSession = command(v.object({ groupDid: didSchema }), async (input) => {
@@ -120,6 +140,30 @@ export const deleteGroupEvent = command(
 			body: { repo: groupDid, collection: GROUP_EVENT_COLLECTION, rkey }
 		}).catch(postRefusedOr(groupDid, 'Deleting the event failed'));
 		await notifyIndex(`at://${groupDid}/${GROUP_EVENT_COLLECTION}/${rkey}`);
+		return { ok: true };
+	}
+);
+
+/** Uses the calendar space the group already has for its members, or makes one. A link approved
+ *  before there was one then needs approving once more before it may post there: the host gives a
+ *  link no scope for a space that was not there at its approval. The person's own sign-in, beside
+ *  the link, may read which calendars the group has. Only a link whose scope may make the calendar,
+ *  as the page offers the control: choosing which calendar the group's members-only events go to
+ *  is a change for the whole group, which the host does not check, since it is only reads and a
+ *  note kept here. */
+export const turnOnMembersOnlyEvents = command(
+	v.object({ groupDid: didSchema }),
+	async ({ groupDid }) => {
+		const { writer, can } = await requireLinkedAbilities(groupDid, callerDid());
+		if (!can.turnOnMembersOnly) error(403, NO_TURN_ON);
+		const person = await callerSession(getRequestEvent().locals.session ?? null);
+		await turnOnMembersOnly(writer, person).catch((e) => {
+			// The host turned the calendar or its policy down as asked, by a name of its own.
+			if (isGroupsError(e, 'refused') && e.status === 400) {
+				error(409, "The group host didn't take the group's calendar. Nothing was turned on.");
+			}
+			return membersOnlyRefusedOr("Members-only events couldn't be turned on")(e);
+		});
 		return { ok: true };
 	}
 );

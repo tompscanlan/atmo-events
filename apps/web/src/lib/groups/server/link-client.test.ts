@@ -7,6 +7,7 @@ import {
 	groupLinkClient,
 	keepsApproval
 } from './link-client';
+import { MEMBERS_ONLY_SCOPES } from '../scopes';
 
 const ALICE = 'did:plc:alice';
 const BOB = 'did:plc:bob';
@@ -100,6 +101,18 @@ describe('which approvals are kept', () => {
 		expect(keepsApproval(approval(GRANTED))).toEqual({ reject: 'no-member' });
 		// Not a DID the host could mean: it names no one.
 		expect(keepsApproval(approval(GRANTED, { member: 7 }))).toEqual({ reject: 'no-member' });
+	});
+
+	it('keeps one that cannot post public events but may post members-only events, or turn them on', () => {
+		const [turnOn, events] = MEMBERS_ONLY_SCOPES.map((asked) =>
+			asked.replace('authority=self', `authority=${GROUP}`)
+		);
+		for (const scope of [
+			[...NO_POSTING, turnOn],
+			[...NO_POSTING, events]
+		]) {
+			expect(keepsApproval(approval(scope, { member: ALICE }))).toBe(true);
+		}
 	});
 
 	it('keeps none the host says another member approved, whatever it grants', () => {
