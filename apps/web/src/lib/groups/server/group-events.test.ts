@@ -92,16 +92,15 @@ describe('turning members-only events on', () => {
 					role: 'admin',
 					// An admin may hold no other role, as a group's creator holds only `admin`.
 					read: true,
-					write: false,
+					write: true,
 					permissions: [
 						'space:community.lexicon.calendar.collection?collection=community.lexicon.calendar.event'
 					]
 				},
-				{ role: 'member', read: true, write: false, permissions: [] }
+				// In its writer set, so members see each other's RSVPs.
+				{ role: 'member', read: true, write: true, permissions: [] }
 			]
 		});
-		// No one is put in its writer set, so no member's RSVP reaches another member.
-		expect(CALENDAR_POLICY.grants.some((grant) => grant.write)).toBe(false);
 		expect(await calendarSpaceState(writer())).toBe('ready');
 	});
 
@@ -122,7 +121,8 @@ describe('turning members-only events on', () => {
 		});
 		await turnOnMembersOnly(writer());
 		const [admin, member] = CALENDAR_POLICY.grants;
-		const posts = { read: false, write: false, permissions: admin.permissions };
+		// As admin's.
+		const posts = { read: true, write: true, permissions: admin.permissions };
 		const policy = {
 			...CALENDAR_POLICY,
 			grants: [admin, { role: 'event-writer', ...posts }, { role: 'steward', ...posts }, member]
@@ -332,17 +332,17 @@ describe('turning members-only events on where the group has a calendar already'
 		}
 	);
 
-	it("passes over one whose policy puts members' own records before every member, and makes its own", async () => {
+	it("uses one whose policy puts members' own records before every member, as atmo's own does", async () => {
 		calendar.anotherAppsCalendar('3lwritable', {
 			...WIKI_POLICY,
 			grants: [WIKI_POLICY.grants[0], { role: 'member', read: true, write: true }]
 		});
 		await expect(turnOnMembersOnly(writer())).resolves.toMatchObject({
 			state: 'ready',
-			space: CALENDAR
+			space: calendarAt('3lwritable')
 		});
-		expect(made()).toHaveLength(1);
-		expect(await chosen()).toBe(CALENDAR);
+		expect(made()).toEqual([]);
+		expect(await chosen()).toBe(calendarAt('3lwritable'));
 	});
 
 	it('takes `self` first among several, else the oldest listed', async () => {
@@ -503,16 +503,16 @@ describe("the calendar space's state", () => {
 		['readable', { $type: 'com.atproto.memberspace.policy' }],
 		['unusable', { ...READY_POLICY, grants: [{ role: 'member', read: true }] }],
 		['unusable', { ...READY_POLICY, grants: [READY_POLICY.grants[0]] }],
-		// Each RSVP in it would reach every member.
+		// Each RSVP in it reaches every member, as in the calendar atmo makes.
 		[
-			'unusable',
+			'ready',
 			{
 				...READY_POLICY,
 				grants: [READY_POLICY.grants[0], { role: 'member', read: true, write: true }]
 			}
 		],
 		[
-			'unusable',
+			'ready',
 			{ ...READY_POLICY, grants: [...READY_POLICY.grants, { role: 'helper', write: true }] }
 		],
 		[

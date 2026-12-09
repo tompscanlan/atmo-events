@@ -15,25 +15,28 @@ import { grantsRepoWrites } from '../scopes';
 /** Writing the group's events in its calendar space, as the group. */
 const EVENT_WRITE_GRANT = [`space:${CALENDAR_SPACE_TYPE}?collection=${GROUP_EVENT_COLLECTION}`];
 
-/** The calendar space's policy: private; admins write its events as the group; members read it.
- *  No role has `write`, which says only who is in the space's writer set, whose own records sync
- *  to every reader: a member's RSVP goes into their own repo in the space through their own PDS,
- *  and is read back from there, so it needs no `write`, and with it every member's RSVPs would
- *  reach every other member. Writing as the group takes only `permissions`. Admins read it too:
- *  the group host puts `member` on every membership, but the spec gives a group's creator only
- *  `admin`, and a person may grant only the `read` they hold there. */
+/** The calendar space's policy: private; admins write its events as the group; members read it and
+ *  write there. `write` puts its holders in the space's writer set, whose own records sync to every
+ *  reader: a member's RSVP goes into their own repo in the space through their own PDS, so members
+ *  see each other's RSVPs, as Tom decided on 2026-12-08. Writing as the group takes only
+ *  `permissions`. Admins read and write there too: the group host puts `member` on every
+ *  membership, but the spec gives a group's creator only `admin`, and a person may grant only the
+ *  `read` they hold there.
+ *
+ *  This policy, `write` for `member` and `admin`, waits on Florian's answer to the calendar
+ *  question; until then it may be dropped or changed. */
 export const CALENDAR_POLICY: GroupPolicy = {
 	publicRead: false,
 	unlisted: false,
 	grants: [
-		{ role: ADMIN_ROLE, read: true, write: false, permissions: EVENT_WRITE_GRANT },
-		{ role: MEMBER_ROLE, read: true, write: false, permissions: [] }
+		{ role: ADMIN_ROLE, read: true, write: true, permissions: EVENT_WRITE_GRANT },
+		{ role: MEMBER_ROLE, read: true, write: true, permissions: [] }
 	]
 };
 
-/** The policy a calendar space is made with: `CALENDAR_POLICY`, and the same event writes for each
- *  of `posters`, the group's other roles that may post its public events, so their holders may post
- *  members-only ones too. They read it as members do, by `member`: no grant here adds a reader. */
+/** The policy a calendar space is made with: `CALENDAR_POLICY`, and the same grant as `admin`'s for
+ *  each of `posters`, the group's other roles that may post its public events, so their holders may
+ *  post members-only ones too. */
 export function calendarPolicy(posters: readonly string[]): GroupPolicy {
 	const [admin, member] = CALENDAR_POLICY.grants;
 	const others = [...new Set(posters)].filter(
@@ -41,16 +44,7 @@ export function calendarPolicy(posters: readonly string[]): GroupPolicy {
 	);
 	return {
 		...CALENDAR_POLICY,
-		grants: [
-			admin,
-			...others.map((role) => ({
-				role,
-				read: false,
-				write: false,
-				permissions: EVENT_WRITE_GRANT
-			})),
-			member
-		]
+		grants: [admin, ...others.map((role) => ({ ...admin, role })), member]
 	};
 }
 
@@ -86,7 +80,7 @@ export interface PolicyFit {
 	state: 'readable' | 'ready' | 'unusable';
 	/** The roles whose grant lets a link post events as the group; empty unless `ready`. */
 	posters: string[];
-	/** Whether members read it and no role writes there, which a calendar must for atmo to use it. */
+	/** Whether members read it, which a calendar must for atmo to use it. */
 	membersRead: boolean;
 }
 
@@ -105,11 +99,10 @@ export function policyFit(
 	const posters = policy.grants
 		.filter((grant) => grant.permissions.some((p) => postsEvents(p, groupDid, skey)))
 		.map((grant) => grant.role);
-	// A role with `write` puts its holders' records there, a member's RSVP among them, in the
-	// writer set, whose records reach every reader: no calendar for answers kept from other members.
-	const writers = policy.grants.some((grant) => grant.write);
-	const membersRead =
-		!writers && policy.grants.some((grant) => readers.includes(grant.role) && grant.read);
+	// A role with `write` puts its holders' records there, a member's RSVP among them, in the writer
+	// set, whose records reach every reader: members see each other's RSVPs, as this site's own
+	// policy lets them, so a calendar is used with `write` or without it.
+	const membersRead = policy.grants.some((grant) => readers.includes(grant.role) && grant.read);
 	return membersRead && posters.length > 0
 		? { state: 'ready', posters, membersRead }
 		: { state: 'unusable', posters: [], membersRead };

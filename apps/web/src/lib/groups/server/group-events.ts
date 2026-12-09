@@ -120,8 +120,7 @@ export interface CalendarSpace {
 	space: string;
 }
 
-/** And whether the policy lets members read it, and no role write there, which a calendar must
- *  for atmo to use it. */
+/** And whether the policy lets members read it, which a calendar must for atmo to use it. */
 interface CheckedSpace extends CalendarSpace {
 	membersRead: boolean;
 }
