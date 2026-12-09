@@ -133,6 +133,28 @@ describe("a member's own members-only events, for Your events", () => {
 		expect((await read()).map(({ event }) => event.name)).toEqual(['Members picnic']);
 	});
 
+	it('lists one answered in atmo.garden, under a key of its own, by the newest answer', async () => {
+		calendar.state.rsvps.delete(`${MEMBER}/3lquiz`);
+		const garden = (status: string, createdAt: string) => ({
+			$type: RSVP,
+			status: `${RSVP}#${status}`,
+			subject: { uri: membersOnlyEventUri(GROUP, '3lquiz', CALENDAR), cid: 'c' },
+			createdAt
+		});
+		calendar.state.rsvps.set(`${MEMBER}/3lgardenold`, garden('notgoing', '2026-11-01T00:00:00Z'));
+		calendar.state.rsvps.set(`${MEMBER}/3lgardennew`, garden('going', '2026-11-02T00:00:00Z'));
+		expect((await read()).map(({ event }) => event.name).sort()).toEqual([
+			'Members picnic',
+			'Members quiz',
+			'Members supper'
+		]);
+		calendar.state.rsvps.set(`${MEMBER}/3lgardennewest`, garden('notgoing', '2026-11-03T00:00:00Z'));
+		expect((await read()).map(({ event }) => event.name).sort()).toEqual([
+			'Members picnic',
+			'Members supper'
+		]);
+	});
+
 	it('stops listing them once the member has left the group or lost access', async () => {
 		calendar.state.readers.delete(MEMBER);
 		expect(await read()).toEqual([]);

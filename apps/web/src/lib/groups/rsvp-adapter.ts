@@ -20,7 +20,8 @@ function nothingElse(): never {
  *  writes goes to the server, which puts it in the member's repo in the group's calendar space. A
  *  refusal throws, so the view never shows an RSVP that was not saved, and fetches the page again:
  *  an event that changed since it loaded refuses the version this page holds until the page has the
- *  new one. The page's own key for it is ignored, since the event's is the RSVP's. */
+ *  new one. The page's own key for it is ignored: the server keeps the member's answer under the key
+ *  it already has, which atmo.garden may have chosen, else the event's. */
 export function createMembersOnlyRsvpAdapter(
 	groupDid: string,
 	rkey: string,

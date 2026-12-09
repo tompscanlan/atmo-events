@@ -3,22 +3,19 @@
 // written in. Each is read with their own access at the group's host, so the host still decides;
 // one they were taken out of, or that is gone, is left out. Each group is read on its own, and one
 // that fails or is slow is left out alone. Nothing here is kept, and nothing reaches the index.
-import { isRefusal, type SpaceReader } from '@atmo-dev/groups';
 import type { FlatEventRecord } from '#lib/contrail.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
-import { RSVP_COLLECTION } from '#lib/private-events/ids.js';
-import { CALENDAR_SPACE_TYPE, calendarSpaceUri, membersOnlyEventUri } from '../calendar';
+import type { RsvpStatus } from '#lib/private-events/ids.js';
+import { CALENDAR_SPACE_TYPE, calendarSpaceUri } from '../calendar';
 import { SELF_KEY } from '../ids';
-import { readMembersOnlyEvent } from './calendar-read';
+import { readMembersOnlyEvent, readOwnAnswers } from './calendar-read';
 import { resolveGroup } from './group';
 import { allowedHostOrigin } from './host-api';
 import { personAt } from './host';
 import { groupHostName } from './known-group';
 import { errorKind } from './xrpc';
 
-/** Their own RSVPs a group's calendar is read for, at most. */
-const RSVP_LIMIT = 100;
-const ANSWERS = [`${RSVP_COLLECTION}#going`, `${RSVP_COLLECTION}#interested`];
+const ANSWERS: RsvpStatus[] = ['going', 'interested'];
 
 export interface MyGroupEvent {
 	event: FlatEventRecord;
@@ -37,23 +34,6 @@ function calendarOf(uri: string): { groupDid: string; key: string } | null {
 	return { groupDid: match[1], key: match[3] };
 }
 
-/** The member's own answers in the calendar: none when their repo holds nothing there, which a
- *  host may say as "not found". */
-async function ownAnswers(reader: SpaceReader, space: string, memberDid: string) {
-	try {
-		const { records } = await reader.list({
-			space,
-			repo: memberDid,
-			collection: RSVP_COLLECTION,
-			max: RSVP_LIMIT
-		});
-		return records;
-	} catch (e) {
-		if (isRefusal(e, 'record-not-found')) return [];
-		throw e;
-	}
-}
-
 /** Theirs in one group's calendar, `self`, as the event's own page reads it. */
 async function inGroup(
 	caller: CallerSession,
@@ -69,15 +49,13 @@ async function inGroup(
 	// One for the group, so its reads share one credential. A member taken out is refused it
 	// here, and this throws.
 	const reader = personAt(caller).reader({ did: groupDid, origin });
-	const keys = (await ownAnswers(reader, space, caller.did))
-		.filter(({ rkey, value }) => {
-			const subject = value.subject as { uri?: unknown } | undefined;
-			return (
-				ANSWERS.includes(String(value.status)) &&
-				subject?.uri === membersOnlyEventUri(groupDid, rkey, space)
-			);
+	// Each event they answered, by their newest answer to it, whichever app wrote it.
+	const keys = [...(await readOwnAnswers(reader, groupDid, caller.did, space))]
+		.filter(([, answers]) => {
+			const status = answers.find((answer) => answer.status !== null)?.status;
+			return status != null && ANSWERS.includes(status);
 		})
-		.map(({ rkey }) => rkey);
+		.map(([event]) => event);
 	if (keys.length === 0) return [];
 	const [events, publicName] = await Promise.all([
 		Promise.all(

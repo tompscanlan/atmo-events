@@ -8,6 +8,7 @@ import {
 	fakeCalendar,
 	GROUP,
 	HOST,
+	MEMBER_PDS,
 	PINNED,
 	READY_POLICY
 } from './__fixtures__/group-calendar';
@@ -133,7 +134,8 @@ describe("a member's RSVP to a members-only event", () => {
 		mocks.networkFetch.mockClear();
 		await putMembersOnlyRsvp(bob(), GROUP, { rkey: 'r1', status: 'going', cid });
 		const origins = mocks.networkFetch.mock.calls.map(([input]) => new URL(String(input)).origin);
-		expect(new Set(origins)).toEqual(new Set([HOST]));
+		// Their own answers already there are read from their own server, where their repo is.
+		expect(new Set(origins)).toEqual(new Set([HOST, MEMBER_PDS]));
 	});
 
 	it('cannot be taken back without the guest grant', async () => {
@@ -141,5 +143,47 @@ describe("a member's RSVP to a members-only event", () => {
 			reason: 'no-grant'
 		});
 		expect(writes()).toEqual([]);
+	});
+});
+
+describe('an answer atmo.garden wrote, under a key of its own', () => {
+	// atmo.garden gives each answer a fresh key and reads a person's newest.
+	const gardenAnswer = (status: string, createdAt: string) => ({
+		$type: 'community.lexicon.calendar.rsvp',
+		status: `community.lexicon.calendar.rsvp#${status}`,
+		subject: { uri: EVENT_URI, cid: 'c' },
+		createdAt
+	});
+
+	it('is theirs here, is changed in place, and makes no second answer', async () => {
+		calendar.state.rsvps.set(`${BOB}/3lgarden`, gardenAnswer('interested', '2026-11-01T00:00:00Z'));
+		expect((await readMembersOnlyEventPage(bob(), PINNED, 'r1'))?.viewerStatus).toBe('interested');
+		const cid = await shownCid();
+		await putMembersOnlyRsvp(bob(), GROUP, { rkey: 'r1', status: 'going', cid });
+		expect(writes().filter(([, nsid]) => nsid === 'com.atproto.space.putRecord')).toEqual([
+			[BOB, 'com.atproto.space.putRecord', expect.objectContaining({ rkey: '3lgarden' })]
+		]);
+		expect([...calendar.state.rsvps.keys()]).toEqual([`${BOB}/3lgarden`]);
+		expect((await readMembersOnlyEventPage(bob(), PINNED, 'r1'))?.viewerStatus).toBe('going');
+	});
+
+	it('is taken back with every other answer of theirs to the event, and none of another', async () => {
+		calendar.state.rsvps.set(`${BOB}/3lolder`, gardenAnswer('going', '2026-11-01T00:00:00Z'));
+		calendar.state.rsvps.set(`${BOB}/r1`, gardenAnswer('interested', '2026-11-02T00:00:00Z'));
+		const other = {
+			...gardenAnswer('going', '2026-11-02T00:00:00Z'),
+			subject: { uri: `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/r2`, cid: 'c' }
+		};
+		calendar.state.rsvps.set(`${BOB}/3lother`, other);
+		await deleteMembersOnlyRsvp(bob(), GROUP, 'r1');
+		expect([...calendar.state.rsvps.keys()]).toEqual([`${BOB}/3lother`]);
+		expect((await readMembersOnlyEventPage(bob(), PINNED, 'r1'))?.viewerStatus).toBeNull();
+	});
+
+	it('is still taken back from their own repo once the host keeps them out', async () => {
+		calendar.state.rsvps.set(`${BOB}/r1`, gardenAnswer('going', '2026-11-01T00:00:00Z'));
+		calendar.state.readers.clear();
+		await deleteMembersOnlyRsvp(bob(), GROUP, 'r1');
+		expect(calendar.state.rsvps.size).toBe(0);
 	});
 });

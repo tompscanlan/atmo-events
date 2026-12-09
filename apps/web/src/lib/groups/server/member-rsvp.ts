@@ -1,8 +1,9 @@
 // A member's view of a members-only event, and their RSVP to it: a community.lexicon.calendar.rsvp
 // written with their own session into their repo in the group's calendar space, as a guest answers
 // a private event, never into their public repo, which would publish the event's address and who
-// is going. The server picks the space, the key (the event's) and the subject (the event's URI and
-// CID, read with the member's own access, which also proves the host lets them see it).
+// is going. The server picks the space, the key (the member's own answer's, as atmo.garden may have
+// given it one, else the event's) and the subject (the event's URI and CID, read with the member's
+// own access, which also proves the host lets them see it).
 import { isGroupsError, isRefusal } from '@atmo-dev/groups';
 import { createSpaceRepo } from '@atmo-dev/groups/space';
 import type { FlatEventRecord } from '#lib/contrail.js';
@@ -11,9 +12,11 @@ import { RSVP_COLLECTION, type RsvpStatus } from '#lib/private-events/ids.js';
 import { holdsGuestGrant } from '#lib/private-events/scopes.js';
 import { calendarSpaceUri, membersOnlyEventUri } from '../calendar';
 import {
+	isKeptOut,
 	isUngranted,
 	readCalendarPrivacy,
 	readMembersOnlyEvent,
+	readOwnAnswers,
 	readOwnRsvp,
 	type CalendarPrivacy
 } from './calendar-read';
@@ -96,8 +99,16 @@ export async function putMembersOnlyRsvp(
 	});
 	if (!event?.cid) throw new RsvpRefused('no-event');
 	if (input.cid !== event.cid) throw new RsvpRefused('changed');
+	// Their answer already there, which another app may have keyed its own way: changed in place, so
+	// they keep one answer, which both apps read as theirs.
+	const answers = await readOwnAnswers(reader, groupDid, caller.did, space).catch((e) => {
+		if (isUngranted(e)) throw new RsvpRefused('no-grant');
+		console.error(`[groups] a member's answers unread for an RSVP: ${errorKind(e)}`);
+		throw new RsvpRefused('unchecked');
+	});
+	const key = answers.get(input.rkey)?.[0]?.key ?? input.rkey;
 	try {
-		await createSpaceRepo(caller).put(space, RSVP_COLLECTION, input.rkey, {
+		await createSpaceRepo(caller).put(space, RSVP_COLLECTION, key, {
 			$type: RSVP_COLLECTION,
 			status: `${RSVP_COLLECTION}#${input.status}`,
 			subject: { uri: membersOnlyEventUri(groupDid, input.rkey, space), cid: event.cid },
@@ -109,17 +120,38 @@ export async function putMembersOnlyRsvp(
 	}
 }
 
+/** Takes back every answer of theirs to the event, whichever app wrote it, so none is left to read
+ *  as theirs; with none found, the one under the event's key, as atmo writes it. */
 export async function deleteMembersOnlyRsvp(
 	caller: CallerSession,
 	groupDid: string,
 	rkey: string
 ): Promise<void> {
 	if (!holdsGuestGrant(caller.scope)) throw new RsvpRefused('no-grant');
-	try {
-		await createSpaceRepo(caller).delete(calendarSpaceUri(groupDid), RSVP_COLLECTION, rkey);
-	} catch (e) {
-		if (isRefusal(e, 'record-not-found')) return;
-		console.error(`[groups] a members-only RSVP not deleted: ${errorKind(e)}`);
-		throw new RsvpRefused('refused');
+	const group = await pinnedGroup(groupDid).catch((e) => {
+		console.error(`[groups] the group unread to take back an RSVP: ${errorKind(e)}`);
+		throw new RsvpRefused('unchecked');
+	});
+	// At a host this site does not ask: nothing of theirs was written there from here.
+	if (!group) return;
+	const space = calendarSpaceUri(groupDid);
+	const answers = await readOwnAnswers(personAt(caller).reader(group), groupDid, caller.did, space)
+		.then((found) => found.get(rkey) ?? [])
+		.catch((e) => {
+			if (isUngranted(e)) throw new RsvpRefused('no-grant');
+			// Taken out of the group, or it is gone: their own repo still takes the delete.
+			if (isKeptOut(e)) return [];
+			console.error(`[groups] a member's answers unread to take one back: ${errorKind(e)}`);
+			throw new RsvpRefused('unchecked');
+		});
+	const keys = answers.length > 0 ? answers.map((answer) => answer.key) : [rkey];
+	for (const key of keys) {
+		try {
+			await createSpaceRepo(caller).delete(space, RSVP_COLLECTION, key);
+		} catch (e) {
+			if (isRefusal(e, 'record-not-found')) continue;
+			console.error(`[groups] a members-only RSVP not deleted: ${errorKind(e)}`);
+			throw new RsvpRefused('refused');
+		}
 	}
 }

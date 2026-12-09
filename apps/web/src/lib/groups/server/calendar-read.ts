@@ -39,7 +39,7 @@ const KEPT_OUT: RefusalReason[] = [
 	'deactivated'
 ];
 
-function isKeptOut(e: unknown): boolean {
+export function isKeptOut(e: unknown): boolean {
 	return (
 		isGroupsError(e, 'refused') &&
 		e.reason !== undefined &&
@@ -224,8 +224,78 @@ export async function readMembersOnlyEvent(
 	}
 }
 
-/** The member's own RSVP to the event, in their repo in the calendar space, under the event's key;
- *  null when there is none, it answers another event, or it could not be read. */
+// A record key, as atproto allows one.
+const RKEY = /^[a-zA-Z0-9._:~-]{1,512}$/;
+
+/** The key of the group's event in `space` that an RSVP's subject names, in either address form an
+ *  app writes there: the space record's (`at:space/…`, as atmo and atmo.garden write it) or the
+ *  plain `at://` one. Null for anything else. */
+export function answeredEvent(groupDid: string, space: string, subject: unknown): string | null {
+	const uri = (subject as { uri?: unknown } | null | undefined)?.uri;
+	if (typeof uri !== 'string') return null;
+	for (const prefix of [
+		`${space}/${groupDid}/${GROUP_EVENT_COLLECTION}/`,
+		`at://${groupDid}/${GROUP_EVENT_COLLECTION}/`
+	]) {
+		if (!uri.startsWith(prefix)) continue;
+		const rkey = uri.slice(prefix.length);
+		return RKEY.test(rkey) ? rkey : null;
+	}
+	return null;
+}
+
+/** One of a member's answers in the calendar, by its own key. */
+export interface OwnAnswer {
+	key: string;
+	/** Null for a status this site does not know. */
+	status: RsvpStatus | null;
+	createdAt: string;
+}
+
+/** Their own answers read for a page, at most: the newest of each event's among them. */
+export const OWN_ANSWERS_LIMIT = 100;
+
+const newestFirst = (a: OwnAnswer, b: OwnAnswer) =>
+	(Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) ||
+	(a.key < b.key ? 1 : a.key > b.key ? -1 : 0);
+
+/** The member's own answers in the calendar, by the key of the group's event each names, newest
+ *  first: by `createdAt`, then by key. Each answer has a key of its own, which need not be the
+ *  event's: atmo.garden gives each a new one and takes a person's newest, as this does, so an
+ *  answer made there is theirs here too. None when their repo holds nothing there, which a host
+ *  may say as "not found"; any other failure throws. */
+export async function readOwnAnswers(
+	reader: SpaceReader,
+	groupDid: string,
+	memberDid: string,
+	space: string
+): Promise<Map<string, OwnAnswer[]>> {
+	let records: SpaceRecord[];
+	try {
+		({ records } = await reader.list({
+			space,
+			repo: memberDid,
+			collection: RSVP_COLLECTION,
+			max: OWN_ANSWERS_LIMIT
+		}));
+	} catch (e) {
+		if (isGroupsError(e, 'refused') && e.reason === 'record-not-found') return new Map();
+		throw e;
+	}
+	const byEvent = new Map<string, OwnAnswer[]>();
+	for (const { rkey, value } of records) {
+		const event = answeredEvent(groupDid, space, value.subject);
+		if (!event) continue;
+		const status = RSVP_STATUSES.find((s) => value.status === `${RSVP_COLLECTION}#${s}`) ?? null;
+		const createdAt = typeof value.createdAt === 'string' ? value.createdAt : '';
+		byEvent.set(event, [...(byEvent.get(event) ?? []), { key: rkey, status, createdAt }]);
+	}
+	for (const answers of byEvent.values()) answers.sort(newestFirst);
+	return byEvent;
+}
+
+/** The member's own answer to the event: their newest whose status this site knows. Null when
+ *  there is none, or it could not be read. */
 export async function readOwnRsvp(
 	reader: SpaceReader,
 	groupDid: string,
@@ -233,15 +303,11 @@ export async function readOwnRsvp(
 	rkey: string,
 	space: string
 ): Promise<RsvpStatus | null> {
-	const found = await reader
-		.get({ space, repo: memberDid, collection: RSVP_COLLECTION, rkey })
-		.catch((e) => {
-			if (!isKeptOut(e)) console.info(`[groups] an RSVP unread: ${errorKind(e)}`);
-			return null;
-		});
-	const value = found?.value as { status?: unknown; subject?: { uri?: unknown } } | undefined;
-	if (!value || value.subject?.uri !== membersOnlyEventUri(groupDid, rkey, space)) return null;
-	return RSVP_STATUSES.find((s) => value.status === `${RSVP_COLLECTION}#${s}`) ?? null;
+	const answers = await readOwnAnswers(reader, groupDid, memberDid, space).catch((e) => {
+		if (!isKeptOut(e)) console.info(`[groups] an RSVP unread: ${errorKind(e)}`);
+		return null;
+	});
+	return answers?.get(rkey)?.find((answer) => answer.status !== null)?.status ?? null;
 }
 
 /** Not over yet, soonest first. */

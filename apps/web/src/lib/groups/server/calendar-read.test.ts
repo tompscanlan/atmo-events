@@ -230,11 +230,46 @@ describe("a group's members-only events", () => {
 			rsvp(`${CALENDAR}/${GROUP}/community.lexicon.calendar.event/r1`)
 		);
 		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBe('going');
+		// The plain address of the same event, which an app may write too.
 		calendar.state.rsvps.set(
 			`${BOB}/r1`,
 			rsvp(`at://${GROUP}/community.lexicon.calendar.event/r1`)
 		);
+		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBe('going');
+		// Another event's, or another group's.
+		calendar.state.rsvps.set(
+			`${BOB}/r1`,
+			rsvp(`${CALENDAR}/${GROUP}/community.lexicon.calendar.event/r2`)
+		);
 		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBeNull();
+		calendar.state.rsvps.set(
+			`${BOB}/r1`,
+			rsvp('at://did:plc:othergroup/community.lexicon.calendar.event/r1')
+		);
+		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBeNull();
+	});
+
+	it("read a member's newest answer to the event, whatever its key, as atmo.garden writes them", async () => {
+		calendar.state.readers.add(BOB);
+		const answer = (status: string, createdAt: string) => ({
+			$type: 'community.lexicon.calendar.rsvp',
+			status: `community.lexicon.calendar.rsvp#${status}`,
+			subject: { uri: `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/r1`, cid: 'c' },
+			createdAt
+		});
+		// atmo.garden gives each answer a fresh key and takes a person's newest.
+		calendar.state.rsvps.set(`${BOB}/3lgardenolder`, answer('going', '2026-11-01T00:00:00.000Z'));
+		calendar.state.rsvps.set(
+			`${BOB}/3lgardennewer`,
+			answer('interested', '2026-11-02T00:00:00.000Z')
+		);
+		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBe('interested');
+		// The same time: the greater key.
+		calendar.state.rsvps.set(`${BOB}/3lgardenzzz`, answer('notgoing', '2026-11-02T00:00:00.000Z'));
+		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBe('notgoing');
+		// A status this site does not know is passed over.
+		calendar.state.rsvps.set(`${BOB}/3lgardennewest`, answer('maybe', '2026-11-03T00:00:00.000Z'));
+		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBe('notgoing');
 	});
 
 	it("skip all in the shared calendar that is not a valid event of the group's", async () => {
