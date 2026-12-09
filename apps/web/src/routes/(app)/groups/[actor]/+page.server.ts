@@ -166,8 +166,15 @@ async function membersOnlySlice(
 		} else list = await asGroup(link!);
 		// A member the host does not let read it themselves, as one who holds only a role the
 		// calendar's policy gives no `read`, may still hold a link that reads it.
+		// Its failure leaves what their own read said, which a page shows as it would without one.
 		if ((!list || list === 'ungranted') && own && group.linked?.can.membersOnly) {
-			list = (await asGroup(own.did)) ?? list;
+			try {
+				list = (await asGroup(own.did)) ?? list;
+			} catch (e) {
+				console.info(
+					`[groups] members-only events unread through a member's link: ${errorKind(e)}`
+				);
+			}
 		}
 		if (!list || list === 'ungranted') return list || null;
 		const stoppedAt = list.cutOff ? MEMBERS_ONLY_LIST_LIMIT : null;

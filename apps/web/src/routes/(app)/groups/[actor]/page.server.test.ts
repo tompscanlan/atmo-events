@@ -395,6 +395,28 @@ describe("a group page's members-only events", () => {
 		expect(mocks.listMembersOnlyEvents).toHaveBeenCalledWith(writer, PINNED);
 	});
 
+	it("keep what a member's own read said when the read through their link fails", async () => {
+		vi.spyOn(console, 'info').mockImplementation(() => {});
+		mocks.requireGroupWriter.mockRejectedValue(
+			new GroupsError('reauthorize', 'ScopeMissing', { reason: 'no-permission', status: 403 })
+		);
+		mocks.callerSession.mockResolvedValue(person(`atproto ${GUEST_SCOPE}`));
+		mocks.groupView.mockResolvedValue({
+			did: GROUP,
+			name: 'Knitters',
+			member: true,
+			linked: { can: { membersOnly: true } }
+		});
+		// Kept out of the calendar by the host: none, as for anyone it keeps out.
+		mocks.listMembersOnlyEvents.mockResolvedValue(null);
+		expect(await load(request('', ALICE))).toMatchObject({ membersOnly: null });
+		// Their own server's refusal of their sign-in: theirs to allow.
+		mocks.listMembersOnlyEvents.mockRejectedValue(
+			new GroupsError('reauthorize', 'ScopeMissing', { reason: 'no-permission', status: 403 })
+		);
+		expect(await load(request('', ALICE))).toMatchObject({ membersOnly: null, access: 'ask' });
+	});
+
 	it("says whether they are on to a link that may turn them on, but can't read them yet", async () => {
 		mocks.requireGroupWriter.mockResolvedValue({
 			did: GROUP,
