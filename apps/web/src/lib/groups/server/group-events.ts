@@ -259,8 +259,11 @@ export async function putMembersOnlyEvent(
 	// under it would read there as someone's private event.
 	if (input.rkey === RESERVED_RKEY) throw new GroupEventRefused('reserved-key');
 	const record: Record<string, unknown> = { ...input.record, $type: GROUP_EVENT_COLLECTION };
-	// A space record is not validated at all.
-	if (!v.safeParse(eventSchema, record).ok) throw new GroupEventRefused('not-an-event');
+	// A space record is not validated at all. A start, too, which every page needs: an event saved
+	// without one would be in the calendar and shown nowhere, its edit page included.
+	if (typeof record.startsAt !== 'string' || !v.safeParse(eventSchema, record).ok) {
+		throw new GroupEventRefused('not-an-event');
+	}
 	// A blob is public wherever its record is.
 	if (Array.isArray(record.media) ? record.media.length > 0 : record.media !== undefined) {
 		throw new GroupEventRefused('has-image');

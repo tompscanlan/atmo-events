@@ -477,6 +477,10 @@ describe('a members-only event', () => {
 				(e: GroupEventRefused) => e.reason
 			);
 		expect(await refusedFor({ name: 'No start or date' })).toBe('not-an-event');
+		// A valid event, as the lexicon has it, with no start: no page would show it.
+		const noStart: Record<string, unknown> = { ...event('Supper') };
+		delete noStart.startsAt;
+		expect(await refusedFor(noStart)).toBe('not-an-event');
 		const image = {
 			role: 'thumbnail',
 			content: {
