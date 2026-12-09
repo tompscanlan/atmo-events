@@ -223,6 +223,30 @@ describe('an answer atmo.garden wrote, under a key of its own', () => {
 		expect((await readMembersOnlyEventPage(bob(), PINNED, 'r1'))?.viewerStatus).toBeNull();
 	});
 
+	it("writes over no record of another app's under the event's key, and takes none back", async () => {
+		// Theirs under the event's key, answering another event.
+		const other = {
+			...gardenAnswer('going', '2026-11-01T00:00:00Z'),
+			subject: { uri: `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/r2`, cid: ANSWER_CID }
+		};
+		calendar.state.rsvps.set(`${BOB}/r1`, other);
+		const cid = await shownCid();
+		await putMembersOnlyRsvp(bob(), GROUP, { rkey: 'r1', status: 'going', cid });
+		expect(calendar.state.rsvps.get(`${BOB}/r1`)).toEqual(other);
+		const fresh = [...calendar.state.rsvps.keys()].filter((key) => key !== `${BOB}/r1`);
+		expect(fresh).toHaveLength(1);
+		expect(fresh[0]).toMatch(new RegExp(`^${BOB}/[a-z2-7]{13}$`));
+		expect((await readMembersOnlyEventPage(bob(), PINNED, 'r1'))?.viewerStatus).toBe('going');
+		// Taken back: their answer to this event, not the record under its key.
+		await deleteMembersOnlyRsvp(bob(), GROUP, 'r1');
+		expect([...calendar.state.rsvps.keys()]).toEqual([`${BOB}/r1`]);
+		// With no answer of theirs to the event, nothing at all.
+		calendar.state.sent.length = 0;
+		await deleteMembersOnlyRsvp(bob(), GROUP, 'r1');
+		expect(writes().filter(([, nsid]) => nsid === 'com.atproto.space.deleteRecord')).toEqual([]);
+		expect(calendar.state.rsvps.get(`${BOB}/r1`)).toEqual(other);
+	});
+
 	it('is found past the first hundred answers they wrote there', async () => {
 		// Answers to other events first, as a busy member's repo may list them.
 		for (let i = 0; i < 150; i++) {

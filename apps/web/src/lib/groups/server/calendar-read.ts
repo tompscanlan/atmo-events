@@ -278,6 +278,9 @@ export interface OwnAnswers {
 	byEvent: Map<string, OwnAnswer[]>;
 	/** The member had more than `OWN_ANSWERS_LIMIT` there: an answer of theirs may be missing. */
 	cutOff: boolean;
+	/** Every key in their repo there, answer or not, valid or not: one taken by a record of another
+	 *  app's must not be written over. */
+	keys: Set<string>;
 }
 
 /** The member's own answers in the calendar, by the key of the group's event each names, newest
@@ -302,7 +305,7 @@ export async function readOwnAnswers(
 		}));
 	} catch (e) {
 		if (isGroupsError(e, 'refused') && e.reason === 'record-not-found') {
-			return { byEvent: new Map(), cutOff: false };
+			return { byEvent: new Map(), cutOff: false, keys: new Set() };
 		}
 		throw e;
 	}
@@ -314,7 +317,7 @@ export async function readOwnAnswers(
 		byEvent.set(event, [...(byEvent.get(event) ?? []), { key: rkey, ...valid }]);
 	}
 	for (const answers of byEvent.values()) answers.sort(newestFirst);
-	return { byEvent, cutOff };
+	return { byEvent, cutOff, keys: new Set(records.map((record) => record.rkey)) };
 }
 
 /** The member's own answer to the event: their newest valid one. Null when

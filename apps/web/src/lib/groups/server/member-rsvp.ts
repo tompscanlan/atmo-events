@@ -4,6 +4,7 @@
 // is going. The server picks the space, the key (the member's own answer's, as atmo.garden may have
 // given it one, else the event's) and the subject (the event's URI and CID, read with the member's
 // own access, which also proves the host lets them see it).
+import * as TID from '@atcute/tid';
 import { isGroupsError, isRefusal } from '@atmo-dev/groups';
 import { createSpaceRepo } from '@atmo-dev/groups/space';
 import { buildAttendee, type AttendeeInfo, type FlatEventRecord } from '#lib/contrail.js';
@@ -167,7 +168,12 @@ export async function putMembersOnlyRsvp(
 	if (privacy !== 'private') throw new RsvpRefused('unchecked');
 	// Past the most read, their answer may be among those left, and a second one would be written.
 	if (answers.cutOff) throw new RsvpRefused('unchecked');
-	const key = answers.byEvent.get(input.rkey)?.[0]?.key ?? input.rkey;
+	// Their newest answer's own key; else the event's, as atmo writes it, unless a record of theirs
+	// already sits there answering something else, as another app may have keyed one, which a put
+	// would write over: then a fresh key.
+	const key =
+		answers.byEvent.get(input.rkey)?.[0]?.key ??
+		(answers.keys.has(input.rkey) ? TID.now() : input.rkey);
 	try {
 		await createSpaceRepo(caller).put(space, RSVP_COLLECTION, key, {
 			$type: RSVP_COLLECTION,
@@ -182,7 +188,7 @@ export async function putMembersOnlyRsvp(
 }
 
 /** Takes back every answer of theirs to the event, whichever app wrote it, so none is left to read
- *  as theirs; with none found, the one under the event's key, as atmo writes it. */
+ *  as theirs; with none found, nothing, so a record of another app's under the event's key stays. */
 export async function deleteMembersOnlyRsvp(
 	caller: CallerSession,
 	groupDid: string,
@@ -196,21 +202,22 @@ export async function deleteMembersOnlyRsvp(
 	// At a host this site does not ask: nothing of theirs was written there from here.
 	if (!group) return;
 	const space = calendarSpaceUri(groupDid);
-	const answers = await readOwnAnswers(personAt(caller).reader(group), groupDid, caller.did, space)
+	// Their answers to the event as read: only those are taken back. Kept out, which their own
+	// answers cannot be read past, the one under the event's key, as atmo writes it.
+	const keys = await readOwnAnswers(personAt(caller).reader(group), groupDid, caller.did, space)
 		.then((found) => {
 			// Past the most read, an answer of theirs may be among those left, and would stay.
 			if (found.cutOff) throw new RsvpRefused('unchecked');
-			return found.byEvent.get(rkey) ?? [];
+			return (found.byEvent.get(rkey) ?? []).map((answer) => answer.key);
 		})
 		.catch((e) => {
 			if (e instanceof RsvpRefused) throw e;
 			if (isUngranted(e)) throw new RsvpRefused('no-grant');
 			// Taken out of the group, or it is gone: their own repo still takes the delete.
-			if (isKeptOut(e)) return [];
+			if (isKeptOut(e)) return [rkey];
 			console.error(`[groups] a member's answers unread to take one back: ${errorKind(e)}`);
 			throw new RsvpRefused('unchecked');
 		});
-	const keys = answers.length > 0 ? answers.map((answer) => answer.key) : [rkey];
 	for (const key of keys) {
 		try {
 			await createSpaceRepo(caller).delete(space, RSVP_COLLECTION, key);
