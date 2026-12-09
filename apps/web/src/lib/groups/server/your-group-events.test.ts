@@ -1,7 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import { membersOnlyEventUri } from '../calendar';
-import { CALENDAR, event, fakeCalendar, GROUP, READY_POLICY } from './__fixtures__/group-calendar';
+import {
+	ANSWER_CID,
+	CALENDAR,
+	event,
+	fakeCalendar,
+	GROUP,
+	READY_POLICY
+} from './__fixtures__/group-calendar';
 import { memoryKV } from './__fixtures__/kv';
 import { forgetGroups } from './groups';
 
@@ -65,7 +72,7 @@ const answer = (rkey: string, status: string) =>
 	calendar.state.rsvps.set(`${MEMBER}/${rkey}`, {
 		$type: RSVP,
 		status: `${RSVP}#${status}`,
-		subject: { uri: membersOnlyEventUri(GROUP, rkey, CALENDAR), cid: 'c' }
+		subject: { uri: membersOnlyEventUri(GROUP, rkey, CALENDAR), cid: ANSWER_CID }
 	});
 const readAll = (spaces = [CALENDAR], deadline = Infinity, keepGoing?: () => void) =>
 	myGroupEvents(member(), spaces, deadline, keepGoing);
@@ -130,7 +137,7 @@ describe("a member's own members-only events, for Your events", () => {
 		calendar.state.rsvps.set(`${MEMBER}/3lsupper`, {
 			$type: RSVP,
 			status: `${RSVP}#going`,
-			subject: { uri: membersOnlyEventUri(GROUP, '3lsupper', 'at:space/x/y/z'), cid: 'c' }
+			subject: { uri: membersOnlyEventUri(GROUP, '3lsupper', 'at:space/x/y/z'), cid: ANSWER_CID }
 		});
 		expect((await read()).map(({ event }) => event.name)).toEqual(['Members picnic']);
 	});
@@ -141,7 +148,7 @@ describe("a member's own members-only events, for Your events", () => {
 			calendar.state.rsvps.set(`${MEMBER}/3lmany${i}`, {
 				$type: RSVP,
 				status: `${RSVP}#going`,
-				subject: { uri: membersOnlyEventUri(GROUP, `other${i}`, CALENDAR), cid: 'c' }
+				subject: { uri: membersOnlyEventUri(GROUP, `other${i}`, CALENDAR), cid: ANSWER_CID }
 			});
 		}
 		expect((await readAll()).cutOff).toBe(true);
@@ -152,7 +159,7 @@ describe("a member's own members-only events, for Your events", () => {
 		const garden = (status: string, createdAt: string) => ({
 			$type: RSVP,
 			status: `${RSVP}#${status}`,
-			subject: { uri: membersOnlyEventUri(GROUP, '3lquiz', CALENDAR), cid: 'c' },
+			subject: { uri: membersOnlyEventUri(GROUP, '3lquiz', CALENDAR), cid: ANSWER_CID },
 			createdAt
 		});
 		calendar.state.rsvps.set(`${MEMBER}/3lgardenold`, garden('notgoing', '2026-11-01T00:00:00Z'));

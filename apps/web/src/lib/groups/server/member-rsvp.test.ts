@@ -3,6 +3,7 @@ import { env } from 'cloudflare:workers';
 import { GUEST_SCOPE } from '#lib/private-events/scopes.js';
 import { memoryKV } from './__fixtures__/kv';
 import {
+	ANSWER_CID,
 	CALENDAR,
 	event,
 	fakeCalendar,
@@ -166,7 +167,7 @@ describe('an answer atmo.garden wrote, under a key of its own', () => {
 	const gardenAnswer = (status: string, createdAt: string) => ({
 		$type: 'community.lexicon.calendar.rsvp',
 		status: `community.lexicon.calendar.rsvp#${status}`,
-		subject: { uri: EVENT_URI, cid: 'c' },
+		subject: { uri: EVENT_URI, cid: ANSWER_CID },
 		createdAt
 	});
 
@@ -187,7 +188,7 @@ describe('an answer atmo.garden wrote, under a key of its own', () => {
 		calendar.state.rsvps.set(`${BOB}/r1`, gardenAnswer('interested', '2026-11-02T00:00:00Z'));
 		const other = {
 			...gardenAnswer('going', '2026-11-02T00:00:00Z'),
-			subject: { uri: `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/r2`, cid: 'c' }
+			subject: { uri: `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/r2`, cid: ANSWER_CID }
 		};
 		calendar.state.rsvps.set(`${BOB}/3lother`, other);
 		await deleteMembersOnlyRsvp(bob(), GROUP, 'r1');
@@ -202,7 +203,7 @@ describe('an answer atmo.garden wrote, under a key of its own', () => {
 				...gardenAnswer('going', '2026-11-01T00:00:00Z'),
 				subject: {
 					uri: `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/other${i}`,
-					cid: 'c'
+					cid: ANSWER_CID
 				}
 			});
 		}
@@ -223,7 +224,7 @@ describe('an answer atmo.garden wrote, under a key of its own', () => {
 				...gardenAnswer('going', '2026-11-01T00:00:00Z'),
 				subject: {
 					uri: `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/other${i}`,
-					cid: 'c'
+					cid: ANSWER_CID
 				}
 			});
 		}
@@ -257,7 +258,10 @@ describe("who is going, on a members-only event's page", () => {
 		calendar.state.rsvps.set(`${did}/3l${did.slice(8)}${event}`, {
 			$type: 'community.lexicon.calendar.rsvp',
 			status: `community.lexicon.calendar.rsvp#${status}`,
-			subject: { uri: `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/${event}`, cid: 'c' },
+			subject: {
+				uri: `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/${event}`,
+				cid: ANSWER_CID
+			},
 			createdAt: '2026-11-01T00:00:00.000Z'
 		});
 

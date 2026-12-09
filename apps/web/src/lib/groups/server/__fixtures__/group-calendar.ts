@@ -17,6 +17,8 @@ export const HOST = 'https://host.example';
 export const MEMBER_PDS = 'https://pds.example';
 /** The group at its host, as a page pins it. */
 export const PINNED = { did: GROUP, origin: HOST };
+/** A well-formed CID, as an answer's subject names the event's: valid answers need one. */
+export const ANSWER_CID = 'bafyreie5737gdxlw5i64vzichcalba3z2v5n6icifvx5xytvske7mr3hpm';
 /** The group's calendar space at `skey`. */
 export const calendarAt = (skey: string) =>
 	`at:space/${GROUP}/community.lexicon.calendar.collection/${skey}`;

@@ -62,7 +62,7 @@ async function inGroup(
 	const own = await readOwnAnswers(reader, groupDid, caller.did, space);
 	const keys = [...own.byEvent]
 		.filter(([, answers]) => {
-			const status = answers.find((answer) => answer.status !== null)?.status;
+			const status = answers[0]?.status;
 			return status != null && ANSWERS.includes(status);
 		})
 		.map(([event]) => event);

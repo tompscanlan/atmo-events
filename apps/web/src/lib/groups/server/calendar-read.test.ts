@@ -3,6 +3,7 @@ import { env } from 'cloudflare:workers';
 import { recordCid } from '@atmo-dev/groups/space';
 import { memoryKV } from './__fixtures__/kv';
 import {
+	ANSWER_CID,
 	CALENDAR,
 	event,
 	fakeCalendar,
@@ -222,7 +223,7 @@ describe("a group's members-only events", () => {
 		const rsvp = (uri: string) => ({
 			$type: 'community.lexicon.calendar.rsvp',
 			status: 'community.lexicon.calendar.rsvp#going',
-			subject: { uri, cid: 'c' },
+			subject: { uri, cid: ANSWER_CID },
 			createdAt: '2026-11-01T00:00:00.000Z'
 		});
 		calendar.state.rsvps.set(
@@ -230,12 +231,18 @@ describe("a group's members-only events", () => {
 			rsvp(`${CALENDAR}/${GROUP}/community.lexicon.calendar.event/r1`)
 		);
 		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBe('going');
-		// The plain address of the same event, which an app may write too.
+		// The plain address under that key is the group's public event's, never this one's.
 		calendar.state.rsvps.set(
 			`${BOB}/r1`,
 			rsvp(`at://${GROUP}/community.lexicon.calendar.event/r1`)
 		);
-		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBe('going');
+		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBeNull();
+		// Not a strong ref: a subject with no well-formed CID is no answer.
+		calendar.state.rsvps.set(`${BOB}/r1`, {
+			...rsvp(`${CALENDAR}/${GROUP}/community.lexicon.calendar.event/r1`),
+			subject: { uri: `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/r1`, cid: 'c' }
+		});
+		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBeNull();
 		// Another event's, or another group's.
 		calendar.state.rsvps.set(
 			`${BOB}/r1`,
@@ -254,7 +261,7 @@ describe("a group's members-only events", () => {
 		const answer = (status: string, createdAt: string) => ({
 			$type: 'community.lexicon.calendar.rsvp',
 			status: `community.lexicon.calendar.rsvp#${status}`,
-			subject: { uri: `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/r1`, cid: 'c' },
+			subject: { uri: `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/r1`, cid: ANSWER_CID },
 			createdAt
 		});
 		// atmo.garden gives each answer a fresh key and takes a person's newest.

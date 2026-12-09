@@ -6,6 +6,7 @@
 // one. Each log names an operation, never a person or an event.
 import * as v from '@atcute/lexicons/validations';
 import {
+	isCid,
 	isGroupsError,
 	parsePublishedPolicy,
 	type RefusalReason,
@@ -227,29 +228,41 @@ export async function readMembersOnlyEvent(
 // A record key, as atproto allows one.
 const RKEY = /^[a-zA-Z0-9._:~-]{1,512}$/;
 
-/** The key of the group's event in `space` that an RSVP's subject names, in either address form an
- *  app writes there: the space record's (`at:space/…`, as atmo and atmo.garden write it) or the
- *  plain `at://` one. Null for anything else. */
+/** The key of the group's event in `space` that an RSVP's subject names, by the space record's
+ *  address (`at:space/…`), as atmo and atmo.garden both write it. Null for anything else.
+ *
+ *  The plain `at://group/community.lexicon.calendar.event/<key>` form is not taken: it is the address
+ *  of the group's public event under that key, and keys are not kept apart for certain (a public
+ *  save goes ahead when the group's sign-in cannot read the calendar), so an answer naming it may
+ *  be an answer to the public event, never to be read as one to the members-only event. */
 export function answeredEvent(groupDid: string, space: string, subject: unknown): string | null {
 	const uri = (subject as { uri?: unknown } | null | undefined)?.uri;
 	if (typeof uri !== 'string') return null;
-	for (const prefix of [
-		`${space}/${groupDid}/${GROUP_EVENT_COLLECTION}/`,
-		`at://${groupDid}/${GROUP_EVENT_COLLECTION}/`
-	]) {
-		if (!uri.startsWith(prefix)) continue;
-		const rkey = uri.slice(prefix.length);
-		return RKEY.test(rkey) ? rkey : null;
-	}
-	return null;
+	const prefix = `${space}/${groupDid}/${GROUP_EVENT_COLLECTION}/`;
+	if (!uri.startsWith(prefix)) return null;
+	const rkey = uri.slice(prefix.length);
+	return RKEY.test(rkey) ? rkey : null;
 }
 
 /** One of a member's answers in the calendar, by its own key. */
 export interface OwnAnswer {
 	key: string;
-	/** Null for a status this site does not know. */
-	status: RsvpStatus | null;
+	status: RsvpStatus;
 	createdAt: string;
+}
+
+/** A valid answer, as the lexicon has one: a status this site knows, a subject that is a strong
+ *  ref (a URI and a well-formed CID), and a creation time if any as a string. Another app writing
+ *  to the same calendar may have written anything; what is not one is no one's answer. */
+function validAnswer(
+	value: Record<string, unknown>
+): { status: RsvpStatus; createdAt: string } | null {
+	const status = RSVP_STATUSES.find((s) => value.status === `${RSVP_COLLECTION}#${s}`);
+	if (!status) return null;
+	const subject = value.subject as { uri?: unknown; cid?: unknown } | null | undefined;
+	if (typeof subject?.uri !== 'string' || !isCid(subject.cid)) return null;
+	if (value.createdAt !== undefined && typeof value.createdAt !== 'string') return null;
+	return { status, createdAt: value.createdAt ?? '' };
 }
 
 /** Their own answers read, at most. Past it the listing is cut off, in whatever order the host
@@ -295,17 +308,16 @@ export async function readOwnAnswers(
 	}
 	const byEvent = new Map<string, OwnAnswer[]>();
 	for (const { rkey, value } of records) {
-		const event = answeredEvent(groupDid, space, value.subject);
-		if (!event) continue;
-		const status = RSVP_STATUSES.find((s) => value.status === `${RSVP_COLLECTION}#${s}`) ?? null;
-		const createdAt = typeof value.createdAt === 'string' ? value.createdAt : '';
-		byEvent.set(event, [...(byEvent.get(event) ?? []), { key: rkey, status, createdAt }]);
+		const valid = validAnswer(value);
+		const event = valid && answeredEvent(groupDid, space, value.subject);
+		if (!valid || !event) continue;
+		byEvent.set(event, [...(byEvent.get(event) ?? []), { key: rkey, ...valid }]);
 	}
 	for (const answers of byEvent.values()) answers.sort(newestFirst);
 	return { byEvent, cutOff };
 }
 
-/** The member's own answer to the event: their newest whose status this site knows. Null when
+/** The member's own answer to the event: their newest valid one. Null when
  *  there is none, or it could not be read. */
 export async function readOwnRsvp(
 	reader: SpaceReader,
@@ -318,14 +330,14 @@ export async function readOwnRsvp(
 		if (!isKeptOut(e)) console.info(`[groups] an RSVP unread: ${errorKind(e)}`);
 		return null;
 	});
-	return answers?.byEvent.get(rkey)?.find((answer) => answer.status !== null)?.status ?? null;
+	return answers?.byEvent.get(rkey)?.[0]?.status ?? null;
 }
 
 /** The most members whose answers an event's page reads. */
 export const ANSWERING_LIMIT = 100;
 
 export interface EventAnswers {
-	/** Each member's newest answer to the event whose status this site knows. */
+	/** Each member's newest valid answer to the event. */
 	byMember: Map<string, RsvpStatus>;
 	/** A member's answers could not be read, the list of who writes there could not, or it stopped
 	 *  at the limit: there may be more answers than these. */
@@ -371,8 +383,7 @@ export async function readEventAnswers(
 				try {
 					const own = await readOwnAnswers(reader, groupDid, did, space);
 					if (own.cutOff) partial = true;
-					const answers = own.byEvent.get(rkey) ?? [];
-					const status = answers.find((answer) => answer.status !== null)?.status;
+					const status = own.byEvent.get(rkey)?.[0]?.status;
 					if (status) byMember.set(did, status);
 				} catch (e) {
 					console.info(`[groups] a member's answers unread: ${errorKind(e)}`);
