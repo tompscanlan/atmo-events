@@ -853,6 +853,12 @@ describe('requireGroupWriter', () => {
 			body: { message: GROUP_UNCHECKED }
 		});
 	});
+
+	it("reads the group's spaces at the host the link was approved at", async () => {
+		mocks.resolveGroup.mockResolvedValue({ ...resolved, pds: 'https://b.example' });
+		mocks.groupSession.mockResolvedValue(linkedSession(ADMIN_SCOPE, 'https://b.example/'));
+		expect(await requireGroupWriter(GROUP, ALICE)).toMatchObject({ origin: 'https://b.example' });
+	});
 });
 
 describe('requireStoredLink', () => {

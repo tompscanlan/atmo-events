@@ -64,6 +64,9 @@ export const GROUP_NOT_FOUND = 'Group not found';
 /** When the host could not say whether the person may see a group they are in. */
 export const GROUP_UNCHECKED = 'This group could not be checked right now. Try again shortly.';
 
+/** To someone who linked the group, whose role does not let the link post as it. */
+export const NO_POSTING = "Your role in this group doesn't let you post its events.";
+
 export interface GroupView {
 	did: string;
 	handle: string | null;
@@ -137,6 +140,9 @@ export interface LinkedGroup {
 export interface GroupWriter {
 	did: string;
 	handle: XrpcHandle;
+	/** The origin of the host the link was approved at, which is still the group's host: where the
+	 *  group's spaces are read through the link, never one its DID document names since. */
+	origin: string;
 }
 
 /** The longest a page waits on the reads through a link, every call in them together: each call
@@ -645,12 +651,13 @@ export async function requireGroupWriter(
 	}
 	if (!session) error(404, GROUP_NOT_FOUND);
 	const group = await resolveGroup(groupDid);
-	if (!group) error(404, GROUP_NOT_FOUND);
+	const origin = group ? allowedHostOrigin(group.pds) : null;
+	if (!group || !origin) error(404, GROUP_NOT_FOUND);
 	const stillAtHost = await linkStillAtHost(session, group);
 	if (stillAtHost === false) error(404, GROUP_NOT_FOUND);
 	// A write goes out only once the host is known to be the one the link was approved at.
 	if (stillAtHost === null) error(503, GROUP_UNCHECKED);
-	return { did: groupDid, handle: groupHandle(session, callerDid) };
+	return { did: groupDid, handle: groupHandle(session, callerDid), origin };
 }
 
 /** For unlinking: the caller's stored link, working or not, or the same 404. It is not
