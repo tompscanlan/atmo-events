@@ -64,19 +64,25 @@ describe('what a group session may do, by the scope its host granted', () => {
 		});
 	});
 
-	it("recognises the calendar's grants when the host names them to the calendar's own key", () => {
-		const keyed = MEMBERS_ONLY.map((token) =>
-			token.startsWith('space:community.lexicon.calendar.collection?')
-				? token.replace('authority=', 'skey=3lwikicalendar&authority=')
-				: token
-		);
-		expect(keyed.join(' ')).toContain('skey=3lwikicalendar');
-		expect(groupAbilities(['atproto', META_READ, ...keyed].join(' '), GROUP)).toMatchObject({
-			turnOnMembersOnly: true,
-			membersOnly: true
+	it("recognises the calendar's grants when the host names them to `self`, and not to another key", () => {
+		const keyedTo = (skey: string) =>
+			MEMBERS_ONLY.map((token) =>
+				token.startsWith('space:community.lexicon.calendar.collection?')
+					? token.replace('authority=', `skey=${skey}&authority=`)
+					: token
+			);
+		expect(
+			groupAbilities(['atproto', META_READ, ...keyedTo('self')].join(' '), GROUP)
+		).toMatchObject({ turnOnMembersOnly: true, membersOnly: true });
+		// Every control acts on `self`: a grant for another calendar enables none of them.
+		const other = keyedTo('3lwikicalendar');
+		expect(other.join(' ')).toContain('skey=3lwikicalendar');
+		expect(groupAbilities(['atproto', META_READ, ...other].join(' '), GROUP)).toMatchObject({
+			turnOnMembersOnly: false,
+			membersOnly: false
 		});
-		// Another group's calendar, at any key, is still none of this group's.
-		const theirs = keyed.map((token) =>
+		// Another group's calendar is still none of this group's.
+		const theirs = keyedTo('self').map((token) =>
 			token.replace(`authority=${GROUP}`, 'authority=did:plc:other')
 		);
 		expect(groupAbilities(['atproto', ...theirs].join(' '), GROUP)).toMatchObject({
@@ -85,13 +91,17 @@ describe('what a group session may do, by the scope its host granted', () => {
 		});
 	});
 
-	it('needs every event write at one calendar key, not one at each', () => {
+	it('needs every event write at `self`, not split across grants', () => {
 		const at = (skey: string, actions: string) =>
 			`space:community.lexicon.calendar.collection?authority=${GROUP}&skey=${skey}&collection=community.lexicon.calendar.event&${actions}`;
-		const split = `${at('a', 'action=read&action=create')} ${at('b', 'action=update&action=delete')}`;
+		const split = `${at('self', 'action=read&action=create')} ${at('b', 'action=update&action=delete')}`;
 		expect(groupAbilities(split, GROUP).membersOnly).toBe(false);
-		const whole = at('a', 'action=read&action=create&action=update&action=delete');
+		const whole = at('self', 'action=read&action=create&action=update&action=delete');
 		expect(groupAbilities(whole, GROUP).membersOnly).toBe(true);
+		expect(
+			groupAbilities(at('a', 'action=read&action=create&action=update&action=delete'), GROUP)
+				.membersOnly
+		).toBe(false);
 	});
 
 	it('asks to make the calendar as the group and read it, and by that grant to write nothing there', () => {

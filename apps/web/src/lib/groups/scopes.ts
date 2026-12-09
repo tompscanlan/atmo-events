@@ -23,7 +23,7 @@ import {
 import { GET_ACTOR_GROUPS, GET_JOIN_REQUEST } from '@atmo-dev/groups/ids';
 import { GUEST_SCOPE, GUEST_SCOPES, holdsGuestGrant } from '../private-events/scopes.ts';
 import { CALENDAR_SPACE_TYPE } from './calendar.ts';
-import { GROUP_EVENT_COLLECTION } from './ids.ts';
+import { GROUP_EVENT_COLLECTION, SELF_KEY } from './ids.ts';
 
 // The scope strings and the checks of a granted scope are @atmo-dev/groups'. Here: which of them
 // this site asks for, and the two questions its pages put to a granted scope.
@@ -147,32 +147,18 @@ export const MEMBERS_ONLY_SCOPES: readonly string[] = [
 	GROUP_ROLES_READ_SCOPE
 ];
 
-/** The keys a granted scope's space grants name, each one a key a calendar grant may be read at,
- *  and `*` for any. A host may hand the keyless scope asked for back named to one key, which is the
- *  same grant for that calendar: the host still refuses a write at any other key, and this site
- *  says so then. */
-function namedKeys(scope: string): string[] {
-	const keys = new Set(['*']);
-	for (const token of scope.split(/\s+/)) {
-		if (!token.startsWith('space:') || !token.includes('?')) continue;
-		const skey = new URLSearchParams(token.slice(token.indexOf('?') + 1)).get('skey');
-		if (skey) keys.add(skey);
-	}
-	return [...keys];
-}
-
 type CalendarQuery = Omit<Parameters<typeof holdsSpace>[1], 'space' | 'self'>;
 
-/** Whether `scope` holds what `query` asks of one of the group's calendar spaces, at some key. */
+/** Whether `scope` holds what `query` asks of the group's calendar `self`, the one atmo acts on:
+ *  a keyless grant, or one the host named to `self`. A grant named to another key is none of this,
+ *  since every control it would enable acts on `self`. */
 function holdsCalendar(scope: string, groupDid: string, ...queries: CalendarQuery[]): boolean {
-	return namedKeys(scope).some((key) =>
-		queries.every((query) =>
-			holdsSpace(scope, {
-				...query,
-				space: { authority: groupDid, type: CALENDAR_SPACE_TYPE, key },
-				self: groupDid
-			})
-		)
+	return queries.every((query) =>
+		holdsSpace(scope, {
+			...query,
+			space: { authority: groupDid, type: CALENDAR_SPACE_TYPE, key: SELF_KEY },
+			self: groupDid
+		})
 	);
 }
 
