@@ -281,11 +281,7 @@ export async function putMembersOnlyEvent(
 export async function refuseMembersOnlyKey(writer: GroupWriter, rkey: string): Promise<void> {
 	let found: SpaceRecord | null;
 	try {
-		found = await groupRepo(writer).get(
-			calendarSpaceUri(writer.did),
-			GROUP_EVENT_COLLECTION,
-			rkey
-		);
+		found = await groupRepo(writer).get(calendarSpaceUri(writer.did), GROUP_EVENT_COLLECTION, rkey);
 	} catch (e) {
 		if (isSpaceNotFound(e) || isNotGranted(e)) return;
 		if (isLinkBroken(e)) throw e;
@@ -308,11 +304,7 @@ export async function readMembersOnlyEventAsGroup(
 	rkey: string
 ): Promise<SpaceRecord | null> {
 	try {
-		return await groupRepo(writer).get(
-			calendarSpaceUri(writer.did),
-			GROUP_EVENT_COLLECTION,
-			rkey
-		);
+		return await groupRepo(writer).get(calendarSpaceUri(writer.did), GROUP_EVENT_COLLECTION, rkey);
 	} catch (e) {
 		if (isNotGranted(e) || isSpaceNotFound(e)) return null;
 		throw e;

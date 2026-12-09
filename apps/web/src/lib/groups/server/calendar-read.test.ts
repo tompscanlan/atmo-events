@@ -280,10 +280,16 @@ describe("a group's members-only events", () => {
 			collection: 'com.example.wiki.page',
 			value: { $type: 'com.example.wiki.page', title: 'Minutes', startsAt: '2099-01-01T00:00:00Z' }
 		});
-		calendar.state.events.set('w2', { $type: 'community.lexicon.calendar.event', name: 'No start' });
+		calendar.state.events.set('w2', {
+			$type: 'community.lexicon.calendar.event',
+			name: 'No start'
+		});
 		calendar.state.events.set('w3', { ...event('Bad start'), startsAt: 7 });
 		calendar.state.events.set('w4', { ...event('Bad mode'), mode: { not: 'a string' } });
-		calendar.state.events.set('w5', { ...event('Not a record type'), $type: 'com.example.wiki.page' });
+		calendar.state.events.set('w5', {
+			...event('Not a record type'),
+			$type: 'com.example.wiki.page'
+		});
 		const list = await listMembersOnlyEvents(bob(), PINNED);
 		expect(list?.events.map((e) => [e.rkey, e.uri])).toEqual([
 			['w1', `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/w1`]

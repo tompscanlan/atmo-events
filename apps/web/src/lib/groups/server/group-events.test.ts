@@ -7,7 +7,6 @@ import {
 	event,
 	fakeCalendar,
 	GROUP,
-	MEMBERS,
 	PINNED,
 	READY_POLICY
 } from './__fixtures__/group-calendar';
@@ -260,7 +259,10 @@ describe('turning members-only events on where the group has its calendar alread
 		async (_, permission) => {
 			calendar.anotherAppsCalendar('self', {
 				...OTHER_POLICY,
-				grants: [{ role: 'admin', permissions: [permission] }, { role: 'member', read: true }]
+				grants: [
+					{ role: 'admin', permissions: [permission] },
+					{ role: 'member', read: true }
+				]
 			});
 			const on = turnOnMembersOnly(writer());
 			await expect(on).rejects.toMatchObject({ reason: 'calendar-space-not-granted' });

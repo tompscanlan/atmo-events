@@ -73,9 +73,7 @@ beforeEach(() => {
 			new Map(
 				dids.map((did) => [
 					did,
-					did === CAROL
-						? { did, handle: 'carol.test', value: { displayName: 'Carol' } }
-						: { did }
+					did === CAROL ? { did, handle: 'carol.test', value: { displayName: 'Carol' } } : { did }
 				])
 			)
 	);

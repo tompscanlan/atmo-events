@@ -105,7 +105,7 @@ beforeEach(() => {
 });
 
 describe("a members-only event's page", () => {
-	it("shows a member the event, their own RSVP and who is going, never cached", async () => {
+	it('shows a member the event, their own RSVP and who is going, never cached', async () => {
 		group({ member: true });
 		const data = await answer({ did: BOB, scope: `atproto ${GUEST_SCOPE}` });
 		expect(data).toMatchObject({

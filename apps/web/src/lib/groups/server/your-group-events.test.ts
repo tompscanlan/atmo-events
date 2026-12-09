@@ -148,7 +148,10 @@ describe("a member's own members-only events, for Your events", () => {
 			'Members quiz',
 			'Members supper'
 		]);
-		calendar.state.rsvps.set(`${MEMBER}/3lgardennewest`, garden('notgoing', '2026-11-03T00:00:00Z'));
+		calendar.state.rsvps.set(
+			`${MEMBER}/3lgardennewest`,
+			garden('notgoing', '2026-11-03T00:00:00Z')
+		);
 		expect((await read()).map(({ event }) => event.name).sort()).toEqual([
 			'Members picnic',
 			'Members supper'

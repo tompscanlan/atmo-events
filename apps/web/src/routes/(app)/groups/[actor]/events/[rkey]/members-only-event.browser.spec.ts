@@ -129,7 +129,15 @@ describe("a members-only event's page", () => {
 		render(EventPage, {
 			data: memberView({
 				attendees: {
-					going: [{ did: carol, status: 'going', name: 'Carol', handle: 'carol.test', url: '/p/carol.test' }],
+					going: [
+						{
+							did: carol,
+							status: 'going',
+							name: 'Carol',
+							handle: 'carol.test',
+							url: '/p/carol.test'
+						}
+					],
 					interested: [{ did: dan, status: 'interested', name: 'Dan', url: `/p/${dan}` }],
 					goingCount: 1,
 					interestedCount: 1
