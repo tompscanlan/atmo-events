@@ -573,6 +573,15 @@ describe('a public save over a members-only key', () => {
 		await expect(refuseMembersOnlyKey(writer(), 'r1')).resolves.toBeUndefined();
 	});
 
+	it('goes ahead when the host refuses the read for any other reason, which no clash can be', async () => {
+		calendar.state.events.set('r1', event('Supper'));
+		calendar.state.refuse.set(
+			'com.atproto.space.getRecord',
+			Response.json({ error: 'InvalidRequest', message: 'x' }, { status: 400 })
+		);
+		await expect(refuseMembersOnlyKey(writer(), 'r1')).resolves.toBeUndefined();
+	});
+
 	it('is refused when the space could not be checked, and throws a refused link', async () => {
 		calendar.state.refuse.set('com.atproto.space.getRecord', new Response('', { status: 502 }));
 		await expect(refuseMembersOnlyKey(writer(), 'r1')).rejects.toMatchObject({

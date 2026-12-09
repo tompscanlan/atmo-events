@@ -278,9 +278,9 @@ export async function putMembersOnlyEvent(
 
 /** Before a public save: refused when the calendar space already has a members-only event under
  *  `rkey`, which stays members-only, so no public copy is made under its key. A group with no
- *  calendar space has none to find. A link that may not read the calendar goes ahead: it could not
- *  have opened a members-only event to save it as public, and its role is one the calendar keeps
- *  out. Fails closed in an outage. */
+ *  calendar space has none to find. A link the host refuses the read for goes ahead, whatever the
+ *  refusal: it could not have opened a members-only event to save it as public. Fails closed in an
+ *  outage, which says to try again. */
 export async function refuseMembersOnlyKey(writer: GroupWriter, rkey: string): Promise<void> {
 	let found: SpaceRecord | null;
 	try {
@@ -288,6 +288,7 @@ export async function refuseMembersOnlyKey(writer: GroupWriter, rkey: string): P
 	} catch (e) {
 		if (isSpaceNotFound(e) || isNotGranted(e)) return;
 		if (isLinkBroken(e)) throw e;
+		if (isGroupsError(e, 'refused')) return;
 		console.error(`[groups] a public event's key could not be checked: ${errorKind(e)}`);
 		throw new GroupEventRefused('key-unchecked');
 	}

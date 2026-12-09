@@ -203,6 +203,24 @@ describe('group writes', () => {
 		expect(mocks.unlinkGroup).not.toHaveBeenCalled();
 	});
 
+	it('keep the link when it could not be read just now, and drop one that can no longer be used', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		mocks.handle.mockImplementation(async () =>
+			Response.json({ error: 'Forbidden', message: 'x' }, { status: 403 })
+		);
+		const refusal = {
+			status: 403,
+			body: { message: 'Your role in this group no longer allows that.' }
+		};
+		mocks.requireLinkedAbilities.mockImplementation(async () => error(503, 'try again'));
+		await expect(deleteGroupEvent({ groupDid: GROUP, rkey: 'r' })).rejects.toMatchObject(refusal);
+		expect(mocks.unlinkGroup).not.toHaveBeenCalled();
+		expect(mocks.notePostRefused).not.toHaveBeenCalled();
+		mocks.requireLinkedAbilities.mockImplementation(async () => error(404, 'not found'));
+		await expect(deleteGroupEvent({ groupDid: GROUP, rkey: 'r' })).rejects.toMatchObject(refusal);
+		expect(mocks.unlinkGroup).toHaveBeenCalledWith(GROUP, ALICE);
+	});
+
 	it('report the same refusal when the link it drops could not be removed', async () => {
 		vi.spyOn(console, 'warn').mockImplementation(() => {});
 		mocks.handle.mockImplementation(async () =>

@@ -1,10 +1,11 @@
-import { error } from '@sveltejs/kit';
+import { error, isHttpError } from '@sveltejs/kit';
 import { isGroupsError } from '@atmo-dev/groups';
 import { command, getRequestEvent } from '$app/server';
 import * as v from 'valibot';
 import { EVENT_PLACEMENTS } from './event-placement';
 import { GROUP_EVENT_COLLECTION } from './ids';
 import { ROLE_REFUSED } from './refusals';
+import type { GroupAbilities } from './scopes';
 import {
 	GROUP_NOT_FOUND,
 	requireGroupWriter,
@@ -66,11 +67,16 @@ function postRefusedOr(groupDid: string, outage: string) {
 	};
 }
 
+/** A link that can no longer be used comes off; one that could not be read just now is left as it
+ *  is, so an outage drops nothing that members-only posting would keep. */
 async function stopPublicPosting(groupDid: string, personDid: string): Promise<void> {
-	const can = await requireLinkedAbilities(groupDid, personDid).then(
-		(link) => link.can,
-		() => null
-	);
+	let can: GroupAbilities | null;
+	try {
+		({ can } = await requireLinkedAbilities(groupDid, personDid));
+	} catch (e) {
+		if (!isHttpError(e, 404)) throw e;
+		can = null;
+	}
 	if (can?.membersOnly || can?.turnOnMembersOnly) await notePostRefused(groupDid, personDid);
 	else await unlinkGroup(groupDid, personDid);
 }
