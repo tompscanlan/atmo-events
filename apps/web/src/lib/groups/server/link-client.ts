@@ -11,7 +11,12 @@ import type {
 	DelegatedGrant
 } from '@svelte-atproto/oauth/server';
 import { oauthOrigin } from '#lib/atproto/server/origin.js';
-import { groupAbilities, GROUP_CALENDAR_SET_SCOPE, GROUP_META_READ_SCOPE } from '../scopes';
+import {
+	groupAbilities,
+	GROUP_CALENDAR_SET_SCOPE,
+	GROUP_META_READ_SCOPE,
+	MEMBERS_ONLY_SCOPES
+} from '../scopes';
 import { groupsEnabled } from './enabled';
 import webManifest from '../../../../static/site.webmanifest?raw';
 
@@ -30,13 +35,16 @@ const LOGO_PATH = manifest.icons.find(
 
 /** The host narrows each scope to what the approving member's roles allow: of the calendar set,
  *  the parts they grant; the meta read whole, its own scope so that it survives for a member whose
- *  roles grant no writes; image uploads only beside a write it keeps. Every scope for one space
- *  names the same key, since the host's approval page cannot show one space as two rows. */
+ *  roles grant no writes; image uploads only beside a write it keeps; and each of members-only
+ *  events' scopes whole, each its own. Every scope for one space names the same key, since the
+ *  host's approval page cannot show one space as two rows. Turning members-only events on reads
+ *  the group's index of its spaces, in the members space. */
 export const GROUP_SESSION_SCOPES = [
 	'atproto',
 	GROUP_META_READ_SCOPE,
 	GROUP_CALENDAR_SET_SCOPE,
-	scope.blob({ accept: ['image/*'] })
+	scope.blob({ accept: ['image/*'] }),
+	...MEMBERS_ONLY_SCOPES
 ];
 export const GROUP_SESSION_SCOPE = GROUP_SESSION_SCOPES.join(' ');
 
@@ -54,11 +62,16 @@ export type LinkRejection = 'other-member' | 'no-member' | 'cannot-post';
  *    held to this, so its approvals are not kept.
  *  - A link that can't post is of no use, and would stay approved for less once an admin lets the
  *    person's role post: they approve afresh instead. */
-export function keepsApproval({ owner, scope, tokenResponse }: DelegatedGrant): DelegatedDecision {
+export function keepsApproval({
+	owner,
+	account,
+	scope,
+	tokenResponse
+}: DelegatedGrant): DelegatedDecision {
 	const member = tokenResponse.member;
 	if (typeof member !== 'string') return { reject: 'no-member' satisfies LinkRejection };
 	if (member !== owner) return { reject: 'other-member' satisfies LinkRejection };
-	if (!groupAbilities(scope.join(' ')).post) {
+	if (!groupAbilities(scope.join(' '), account).post) {
 		return { reject: 'cannot-post' satisfies LinkRejection };
 	}
 	return true;

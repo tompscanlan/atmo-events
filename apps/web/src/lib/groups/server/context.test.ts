@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { env, waitUntil } from 'cloudflare:workers';
 import { TokenRefreshError } from '@atcute/oauth-node-client';
 import { GroupsError } from '@atmo-dev/groups';
+import { MEMBERS_ONLY_SCOPES } from '../scopes';
 import { memoryKV, type MemoryKV } from './__fixtures__/kv';
 import { clearRoleDropNote } from './role-note';
 
@@ -123,7 +124,8 @@ const ADMIN_SCOPE = [
 	'atproto',
 	`space:org.atgrp.meta?authority=${GROUP}&skey=self&action=read`,
 	'repo?collection=community.lexicon.calendar.event',
-	'blob?accept=image/*'
+	'blob?accept=image/*',
+	...MEMBERS_ONLY_SCOPES.map((scope) => scope.replace('authority=self', `authority=${GROUP}`))
 ].join(' ');
 const MEMBER_SCOPE = `atproto space:org.atgrp.meta?authority=${GROUP}&skey=self&action=read`;
 const linkedSession = (scope = ADMIN_SCOPE, aud = 'https://host.example') => ({
