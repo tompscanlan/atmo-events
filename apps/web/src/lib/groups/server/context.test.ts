@@ -929,10 +929,10 @@ describe('requireLinkedAbilities', () => {
 	it('holds nothing when the scope cannot be read, and is the same 404 without a link', async () => {
 		mocks.groupSession.mockResolvedValue({
 			did: GROUP,
-			// The first read, for the session's host, is taken as at the host, so the second decides.
+			// The first read, for the session's host, finds it there, so the second decides.
 			getTokenInfo: vi
 				.fn()
-				.mockRejectedValueOnce(new Error('unreadable'))
+				.mockResolvedValueOnce(await linkedSession().getTokenInfo())
 				.mockRejectedValueOnce(new Error('unreadable'))
 		});
 		expect((await requireLinkedAbilities(GROUP, ALICE)).can).toMatchObject({
@@ -943,6 +943,17 @@ describe('requireLinkedAbilities', () => {
 		await expect(requireLinkedAbilities(GROUP, ALICE)).rejects.toMatchObject({
 			status: 404,
 			body: { message: GROUP_NOT_FOUND }
+		});
+	});
+
+	it('is a 503 when the host the link was approved at cannot be read', async () => {
+		mocks.groupSession.mockResolvedValue({
+			did: GROUP,
+			getTokenInfo: vi.fn().mockRejectedValue(new Error('unreadable'))
+		});
+		await expect(requireLinkedAbilities(GROUP, ALICE)).rejects.toMatchObject({
+			status: 503,
+			body: { message: GROUP_UNCHECKED }
 		});
 	});
 });

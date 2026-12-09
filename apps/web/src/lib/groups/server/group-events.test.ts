@@ -683,7 +683,15 @@ describe('a members-only event', () => {
 				(e: GroupEventRefused) => e.reason
 			);
 		expect(await refusedFor({ name: 'No start or date' })).toBe('not-an-event');
-		const image = { image: { $type: 'blob', ref: { $link: 'b' }, mimeType: 'image/png', size: 1 } };
+		const image = {
+			role: 'thumbnail',
+			content: {
+				$type: 'blob',
+				ref: { $link: 'bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku' },
+				mimeType: 'image/png',
+				size: 1
+			}
+		};
 		expect(await refusedFor({ ...event('Supper'), media: [image] })).toBe('has-image');
 		expect(calendar.state.events.size).toBe(0);
 	});
