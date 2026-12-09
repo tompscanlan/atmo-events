@@ -129,19 +129,29 @@ describe('turning members-only events on', () => {
 		});
 	});
 
-	it("makes the space for admins alone when the group's roles cannot be read", async () => {
+	const failingRoles = (status: number, error: string) => {
+		const linked = writer();
+		const handle: typeof linked.handle = async (pathname, init) =>
+			pathname.includes('listRecords') && pathname.includes('org.atgrp.role')
+				? Response.json({ error }, { status })
+				: linked.handle(pathname, init);
+		return { ...linked, handle };
+	};
+
+	it("makes nothing, and says try again, when the group's roles could not be read", async () => {
 		calendar.state.roles.set('event-writer', {
 			createdAt: '2026-11-01T00:00:00.000Z',
 			permissions: ['repo:community.lexicon.calendar.event']
 		});
-		// The index is read, then the members space fails the role list.
-		const linked = writer();
-		const handle: typeof linked.handle = async (pathname, init) =>
-			pathname.includes('listRecords') && pathname.includes('org.atgrp.role')
-				? Response.json({ error: 'InternalServerError' }, { status: 500 })
-				: linked.handle(pathname, init);
-		vi.spyOn(console, 'info').mockImplementation(() => {});
-		await turnOnMembersOnly({ ...linked, handle });
+		// An outage: a calendar made now would leave the event-writer role out for good.
+		await expect(turnOnMembersOnly(failingRoles(500, 'InternalServerError'))).rejects.toMatchObject(
+			{ reason: 'roles-unchecked' }
+		);
+		expect(made()).toEqual([]);
+	});
+
+	it("makes the space for admins alone when the link may not read the group's roles", async () => {
+		await turnOnMembersOnly(failingRoles(403, 'NotAuthorized'));
 		expect(made()[0][2].policy).toEqual(policyJson(CALENDAR_POLICY));
 	});
 

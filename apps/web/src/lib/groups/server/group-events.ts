@@ -26,7 +26,7 @@ import { calendarPrivacy, type CalendarPrivacy } from './calendar-read';
 import type { GroupWriter } from './context';
 import { groups } from './groups';
 import { personAt } from './host';
-import { readRolesAsPerson, type PinnedGroup } from './person';
+import { isPermissionRefusal, readRolesAsPerson, type PinnedGroup } from './person';
 import { errorKind, isLinkBroken, isRecordNotFound, isRoleRefused, xrpc } from './xrpc';
 
 const REFUSALS = {
@@ -49,7 +49,9 @@ const REFUSALS = {
 		'This event is members-only, and a members-only event stays members-only. Nothing was saved.',
 	'key-unchecked':
 		"The group's calendar couldn't be checked for this event, so it was not saved. Try again shortly.",
-	'reserved-key': 'A members-only event cannot be saved under that key. Nothing was saved.'
+	'reserved-key': 'A members-only event cannot be saved under that key. Nothing was saved.',
+	'roles-unchecked':
+		"The group's roles couldn't be read, so members-only events weren't turned on. Try again shortly."
 } as const;
 
 export type GroupEventRefusal = keyof typeof REFUSALS;
@@ -138,6 +140,29 @@ async function groupRoles(writer: GroupWriter): Promise<GroupRole[]> {
 	}
 }
 
+/** The group's roles, for the policy of a calendar made here, which atmo never changes after: none
+ *  only when the link may not read them or the host keeps it out, so the calendar is made for
+ *  admins alone; a broken link throws as any write would; any other failure throws
+ *  `roles-unchecked`, and nothing is made, so an outage never leaves the group's posting roles out
+ *  for good. */
+async function rolesForPolicy(writer: GroupWriter): Promise<GroupRole[]> {
+	try {
+		return await groupClient(writer).listRoles();
+	} catch (e) {
+		if (isLinkBroken(e)) throw e;
+		if (
+			isPermissionRefusal(e) ||
+			isRefusal(e, 'no-permission') ||
+			isRefusal(e, 'space-not-found')
+		) {
+			console.info(`[groups] the group's roles not readable for its calendar: ${errorKind(e)}`);
+			return [];
+		}
+		console.error(`[groups] the group's roles unread for its calendar: ${errorKind(e)}`);
+		throw new GroupEventRefused('roles-unchecked');
+	}
+}
+
 /** The group's roles marked `default`. */
 async function defaultRoles(writer: GroupWriter): Promise<string[]> {
 	return (await groupRoles(writer)).filter((role) => role.default).map((role) => role.id);
@@ -209,9 +234,10 @@ export async function turnOnMembersOnly(writer: GroupWriter): Promise<CalendarSp
 			found.membersRead ? 'calendar-space-not-granted' : 'calendar-space-unusable'
 		);
 	}
-	// The roles that may post the group's public events may post its members-only ones too. Unread,
-	// the space is made for admins alone.
-	const policy = calendarPolicy(postingRolesOf(await groupRoles(writer)));
+	// The roles that may post the group's public events may post its members-only ones too. Not
+	// readable by the link, the space is made for admins alone; not read for another reason, nothing
+	// is made.
+	const policy = calendarPolicy(postingRolesOf(await rolesForPolicy(writer)));
 	try {
 		await groupClient(writer).createSpace(CALENDAR_SPACE_TYPE, policy, { key: SELF_KEY });
 	} catch (e) {
