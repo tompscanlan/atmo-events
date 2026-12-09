@@ -7,9 +7,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import {
+	CALENDAR,
 	calendarAt,
 	fakeCalendar,
 	GROUP,
+	PINNED,
 	READY_POLICY,
 	event
 } from '#lib/groups/server/__fixtures__/group-calendar.js';
@@ -20,6 +22,8 @@ import { GUEST_SCOPE } from '#lib/private-events/scopes.js';
 const EVENT = 'community.lexicon.calendar.event';
 const mocks = vi.hoisted(() => ({
 	index: new Map<string, Record<string, unknown>>(),
+	/** Public RSVPs the index holds, each with the event it answers. */
+	rsvpIndex: [] as Record<string, unknown>[],
 	notified: [] as string[],
 	requireGroupWriter: vi.fn(),
 	groupView: vi.fn(),
@@ -68,7 +72,39 @@ vi.mock('#lib/groups/server/group.js', () => ({
 	// The group, at its host.
 	resolveGroup: async (did: string) => ({ did, handle: null, pds: 'https://host.example' })
 }));
-vi.mock('#lib/contrail/index.js', () => ({ getServerClient: () => ({}) }));
+vi.mock('#lib/contrail/index.js', () => ({
+	getServerClient: () => ({
+		get: async () => ({ ok: true, data: { records: mocks.rsvpIndex } })
+	})
+}));
+// A person's profile and search read the index alone, as the calendar feed does.
+const indexed = () => ({ records: [...mocks.index.values()], profiles: [] });
+vi.mock('#lib/contrail/queries.js', () => ({
+	EMPTY_PAGE: { events: [], handles: {}, cursor: null },
+	searchD1Query: async (_client: unknown, { term }: { term: string }) => ({
+		events: [...mocks.index.values()].filter((e) => String(e.name).includes(term)),
+		handles: {},
+		cursor: null
+	})
+}));
+vi.mock('#lib/contrail/ongoing.js', () => {
+	const none = { events: [], total: 0, totalIsFloor: false };
+	return {
+		EMPTY_ONGOING: none,
+		ongoingQuery: async () => none,
+		withOngoing: async (page: object) => ({ ...page, ongoing: [], ongoingTotal: 0 })
+	};
+});
+vi.mock('#lib/server/bluesky-profile.js', () => ({ getBlueskyProfile: async () => null }));
+vi.mock('#lib/server/profile-counts.js', () => ({
+	getProfileCounts: async () => ({ created: 0, rsvpd: 0 }),
+	getCachedProfileCounts: async () => ({ created: 0, rsvpd: 0 })
+}));
+vi.mock('#lib/server/personal-events.js', () => ({ getPersonalEvents: async () => indexed() }));
+vi.mock('#lib/groups/server/known-group.js', () => ({
+	isKnownGroup: async () => false,
+	groupHostName: async () => 'Knitters'
+}));
 vi.mock('#lib/actor.js', () => ({ getActor: async (actor: string) => actor }));
 vi.mock('#lib/contrail.js', () => {
 	const found = ({ did, rkey }: { did: string; rkey: string }) =>
@@ -87,7 +123,13 @@ vi.mock('#lib/contrail.js', () => {
 		getHostProfile: () => null,
 		buildEventAttendees: () => ({ going: [], interested: [] }),
 		getProfileBlobUrl: vi.fn(),
-		getProfileFromContrail: vi.fn(),
+		getProfileFromContrail: async (_client: unknown, actor: string) => ({
+			did: actor,
+			handle: 'member.example'
+		}),
+		listAuthoredEventsFromContrail: async () => indexed(),
+		listAttendingEventsFromContrail: async () =>
+			mocks.rsvpIndex.map((rsvp) => rsvp.event).filter(Boolean),
 		getRsvpStatus: vi.fn(),
 		getViewerRsvpFromContrail: vi.fn(),
 		listConferenceTalksFromContrail: vi.fn(),
@@ -101,6 +143,12 @@ const { GET: eventJson } = await import('../../../p/[actor]/e/[rkey]/data.json/+
 const { GET: eventCard } = await import('../../../p/[actor]/e/[rkey]/og.png/+server');
 const { GET: calendarFeed } = await import('../../../p/[actor]/e/calendar/+server');
 const { load: membersOnlyPage } = await import('./[rkey]/+page.server');
+const { GET: personFeed } = await import('../../../p/[actor]/calendar.ics/+server');
+const { load: profilePage } = await import('../../../p/[actor]/+page.server');
+const { load: searchPage } = await import('../../../search/+page.server');
+const { pinnedGroup, readMembersOnlyEventPage, putMembersOnlyRsvp } =
+	await import('#lib/groups/server/member-rsvp.js');
+const { myGroupEvents } = await import('#lib/groups/server/your-group-events.js');
 
 const MEMBER = 'did:plc:member';
 const SECRET = '3lsecret';
@@ -117,6 +165,7 @@ const answer = async (run: () => unknown) =>
 
 beforeEach(async () => {
 	mocks.index.clear();
+	mocks.rsvpIndex.length = 0;
 	mocks.notified.length = 0;
 	Object.assign(env, { OAUTH_STATES: memoryKV(), GROUP_HOST_URL: 'https://host.example' });
 	forgetGroups();
@@ -203,6 +252,130 @@ describe('a members-only event and the public index', () => {
 		expect(feed).toContain('Open day');
 		expect(feed).not.toContain('Members supper');
 		expect(feed).not.toContain(SECRET);
+	});
+});
+
+// A member going to it sees it in their own Your events, read with their own access; nothing of
+// that reaches the index, so their calendar feed, profile and search, which read only the index,
+// show the public event beside it and never this one.
+describe("a member's RSVP to a members-only event", () => {
+	const bob = () => ({
+		did: MEMBER,
+		scope: `atproto ${GUEST_SCOPE}`,
+		handle: calendar.personHandle(MEMBER)
+	});
+
+	beforeEach(async () => {
+		vi.spyOn(console, 'info').mockImplementation(() => {});
+		const page = await readMembersOnlyEventPage(bob(), PINNED, SECRET);
+		await putMembersOnlyRsvp(bob(), GROUP, {
+			rkey: SECRET,
+			status: 'going',
+			cid: page!.event.cid ?? null
+		});
+		// And a public RSVP to the open day, which the index does hold.
+		mocks.rsvpIndex.push({
+			value: { status: 'community.lexicon.calendar.rsvp#going' },
+			event: mocks.index.get(`at://${GROUP}/${EVENT}/${OPEN}`)
+		});
+	});
+
+	it('is in their own Your events, read with their access', async () => {
+		const found = await myGroupEvents(bob(), [CALENDAR], Infinity);
+		expect(found.map(({ event }) => event.name)).toEqual(['Members supper']);
+	});
+
+	it('tells the index nothing, and writes nothing to their public repo', () => {
+		expect(mocks.notified).toEqual([`at://${GROUP}/${EVENT}/${OPEN}`]);
+		expect([...mocks.index.keys()]).toEqual([`at://${GROUP}/${EVENT}/${OPEN}`]);
+		const publicWrites = calendar.state.sent.filter(
+			([who, nsid]) => who === MEMBER && nsid.startsWith('com.atproto.repo.')
+		);
+		expect(publicWrites).toEqual([]);
+	});
+
+	it.each([
+		[
+			'their calendar feed',
+			async () =>
+				(await personFeed({ params: { actor: MEMBER } } as never)).text() as Promise<string>
+		],
+		[
+			'their own profile, signed in as them',
+			async () =>
+				JSON.stringify(
+					await profilePage({
+						params: { actor: MEMBER },
+						locals: { did: MEMBER, session: {} },
+						fetch
+					} as never)
+				)
+		],
+		[
+			'search',
+			async () =>
+				JSON.stringify([
+					await searchPage({ url: new URL('https://atmo.example/search?q=Members') } as never),
+					await searchPage({ url: new URL('https://atmo.example/search?q=Open') } as never)
+				])
+		]
+	])('is left out of %s', async (_, read) => {
+		const shown = await read();
+		expect(shown).toContain('Open day');
+		expect(shown).not.toContain('Members supper');
+		expect(shown).not.toContain(SECRET);
+	});
+});
+
+// The same group at a group host other than the one the site prefers: its members-only events
+// work alike there, and not at all once its host is blocked.
+describe('a group at another group host', () => {
+	const bob = () => ({
+		did: MEMBER,
+		scope: `atproto ${GUEST_SCOPE}`,
+		handle: calendar.personHandle(MEMBER)
+	});
+
+	beforeEach(() => {
+		vi.spyOn(console, 'info').mockImplementation(() => {});
+		Object.assign(env, { GROUP_HOST_URL: 'https://preferred.example' });
+	});
+
+	it('lets a member read one, RSVP to it, and find it in Your events', async () => {
+		// Pinned to the group's own host, not the one the site prefers.
+		expect(await pinnedGroup(GROUP)).toEqual(PINNED);
+		const page = await readMembersOnlyEventPage(bob(), PINNED, SECRET);
+		expect(page?.event.name).toBe('Members supper');
+		await putMembersOnlyRsvp(bob(), GROUP, {
+			rkey: SECRET,
+			status: 'going',
+			cid: page!.event.cid ?? null
+		});
+		const found = await myGroupEvents(bob(), [CALENDAR], Infinity);
+		expect(found.map(({ event }) => event.name)).toEqual(['Members supper']);
+	});
+
+	it('reads nothing there, and asks the host nothing, once its host is blocked', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const page = await readMembersOnlyEventPage(bob(), PINNED, SECRET);
+		Object.assign(env, { GROUP_HOSTS_BLOCKED: 'host.example' });
+		const asked = vi.spyOn(calendar, 'fetch');
+		try {
+			// No page pins it there, and a read pinned there before is refused before it is sent.
+			expect(await pinnedGroup(GROUP)).toBeNull();
+			await expect(readMembersOnlyEventPage(bob(), PINNED, SECRET)).rejects.toThrow();
+			await expect(
+				putMembersOnlyRsvp(bob(), GROUP, {
+					rkey: SECRET,
+					status: 'going',
+					cid: page!.event.cid ?? null
+				})
+			).rejects.toMatchObject({ reason: 'no-event' });
+			expect(await myGroupEvents(bob(), [CALENDAR], Infinity)).toEqual([]);
+			expect(asked).not.toHaveBeenCalled();
+		} finally {
+			Reflect.deleteProperty(env, 'GROUP_HOSTS_BLOCKED');
+		}
 	});
 });
 

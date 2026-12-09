@@ -291,8 +291,17 @@ export function fakeCalendar() {
 		}
 		const q = url.searchParams;
 		if (url.pathname.endsWith('listRecords')) {
+			const repo = q.get('repo')!;
+			// A member's own RSVPs, in their repo there.
+			if (repo !== GROUP && q.get('collection') === RSVP) {
+				if (!spaceAt(q.get('space'))) return fail(400, 'InvalidRequest');
+				const records = [...state.rsvps]
+					.filter(([key]) => key.startsWith(`${repo}/`))
+					.map(([key, value]) => ({ collection: RSVP, rkey: key.slice(repo.length + 1), value }));
+				return Response.json({ records: await listed(records), cursor: null });
+			}
 			// The group's own, of the collection asked for, as a host filters them.
-			const records = (q.get('repo') === GROUP ? (groupRecords(q.get('space')) ?? []) : []).filter(
+			const records = (repo === GROUP ? (groupRecords(q.get('space')) ?? []) : []).filter(
 				(record) => record.collection === q.get('collection')
 			);
 			return Response.json({ records: await listed(records), cursor: null });
