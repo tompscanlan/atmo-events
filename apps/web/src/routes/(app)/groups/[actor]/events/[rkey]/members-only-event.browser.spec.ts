@@ -123,6 +123,27 @@ describe("a members-only event's page", () => {
 		expect(shown()).toContain('To RSVP, allow atmo to act for you in groups');
 	});
 
+	it("shows members who is going and interested, and says when some answers weren't read", async () => {
+		const carol = 'did:plc:carolcarolcarolcarolcaro';
+		const dan = 'did:plc:dandandandandandandandand';
+		render(EventPage, {
+			data: memberView({
+				attendees: {
+					going: [{ did: carol, status: 'going', name: 'Carol', handle: 'carol.test', url: '/p/carol.test' }],
+					interested: [{ did: dan, status: 'interested', name: 'Dan', url: `/p/${dan}` }],
+					goingCount: 1,
+					interestedCount: 1
+				},
+				answersPartial: true
+			}) as never
+		});
+		await expect.element(page.getByTestId('answers-partial')).toBeVisible();
+		expect(shown()).toContain('1 Going');
+		expect(shown()).toContain('1 Interested');
+		await page.getByRole('button', { name: /1 Going/ }).click();
+		await expect.element(page.getByText('Carol').first()).toBeVisible();
+	});
+
 	it('asks someone signed out to sign in', async () => {
 		render(EventPage, {
 			data: { pageTitle: 'Members-only event', group, view: 'signed-out' } as never

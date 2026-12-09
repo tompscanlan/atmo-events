@@ -20,6 +20,7 @@ vi.mock('#lib/groups/server/context.js', () => ({
 vi.mock('#lib/private-events/server/caller.js', () => ({ callerSession: mocks.callerSession }));
 vi.mock('#lib/groups/server/member-rsvp.js', () => ({
 	readMembersOnlyEventPage: mocks.readPage,
+	NO_ATTENDEES: { going: [], interested: [], goingCount: 0, interestedCount: 0 },
 	// The group at its host, as a host this site asks.
 	pinnedGroup: async (did: string) => ({ did, origin: 'https://host.example' })
 }));
@@ -67,13 +68,23 @@ const group = (view: Record<string, unknown> = {}) =>
 	});
 
 /** The group's calendar holds one event; the host lets in only `readers`. */
+/** Who the members' answers say is going, as the page reads them. */
+const GOING = {
+	going: [{ did: BOB, status: 'going', name: 'Bob', url: '/p/bob.test' }],
+	interested: [],
+	goingCount: 1,
+	interestedCount: 0
+};
+
 function theCalendarHolds(readers: string[]) {
 	mocks.readPage.mockImplementation(async (caller: { did: string }, _g: string, rkey: string) =>
 		readers.includes(caller.did) && rkey === RKEY
 			? {
 					event: { ...EVENT, rkey, did: GROUP, uri: 'u', cid: 'c' },
 					viewerStatus: 'going',
-					privacy: 'private'
+					privacy: 'private',
+					attendees: GOING,
+					answersPartial: false
 				}
 			: null
 	);
@@ -94,7 +105,7 @@ beforeEach(() => {
 });
 
 describe("a members-only event's page", () => {
-	it("shows a member the event with their own RSVP and no one else's, never cached", async () => {
+	it("shows a member the event, their own RSVP and who is going, never cached", async () => {
 		group({ member: true });
 		const data = await answer({ did: BOB, scope: `atproto ${GUEST_SCOPE}` });
 		expect(data).toMatchObject({
@@ -103,7 +114,8 @@ describe("a members-only event's page", () => {
 			group: { name: 'Knitters' },
 			viewerRsvpStatus: 'going',
 			calendarPrivacy: 'private',
-			attendees: { going: [], interested: [], goingCount: 0, interestedCount: 0 },
+			attendees: GOING,
+			answersPartial: false,
 			canRsvp: true,
 			canEdit: false
 		});
@@ -121,6 +133,8 @@ describe("a members-only event's page", () => {
 		expect(await answer({ did: BOB, scope: 'atproto' })).toMatchObject({
 			view: 'event',
 			calendarPrivacy: 'private',
+			// Members' answers are read with a member's own access, never as the group.
+			attendees: { going: [], interested: [], goingCount: 0, interestedCount: 0 },
 			canRsvp: false,
 			canEdit: true
 		});

@@ -354,11 +354,15 @@ export interface Person {
 	value?: { displayName?: string; avatar?: unknown };
 }
 
-/** Everyone a page shows, from one lookup of public profiles for all of them. */
-export async function namePeople(dids: string[]): Promise<Map<string, Person>> {
+/** Everyone a page shows, from one lookup of public profiles for all of them. `indexedOnly`: from
+ *  what atmo's index already holds, which learns nothing of who was asked about. */
+export async function namePeople(
+	dids: string[],
+	options: { indexedOnly?: boolean } = {}
+): Promise<Map<string, Person>> {
 	const unique = [...new Set(dids)];
 	const [profiles, handles] = await Promise.all([
-		publicProfiles(unique),
+		publicProfiles(unique, options),
 		Promise.all(unique.map((did) => verifiedHandle(did)))
 	]);
 	return new Map(

@@ -8,6 +8,7 @@ import {
 	readMembersOnlyEventAsGroup
 } from '#lib/groups/server/group-events.js';
 import {
+	NO_ATTENDEES,
 	pinnedGroup,
 	readMembersOnlyEventPage,
 	type MembersOnlyEventPage
@@ -72,7 +73,10 @@ export async function load({ params, locals, url, setHeaders }) {
 			const stored = await readMembersOnlyEventAsGroup(writer, params.rkey);
 			const event = stored && membersOnlyEvent(group.did, stored);
 			const privacy = event ? await calendarPrivacyAsGroup(writer) : 'unknown';
-			found = event ? { event, viewerStatus: null, privacy } : null;
+			// Members' answers are read with a member's own access, never as the group.
+			found = event
+				? { event, viewerStatus: null, privacy, attendees: NO_ATTENDEES, answersPartial: false }
+				: null;
 		}
 	} catch (e) {
 		console.error(`[groups] a members-only event unread for its page: ${errorKind(e)}`);
@@ -89,7 +93,7 @@ export async function load({ params, locals, url, setHeaders }) {
 	}
 	if (!found) error(404, EVENT_NOT_FOUND);
 
-	const { event, viewerStatus, privacy } = found;
+	const { event, viewerStatus, privacy, attendees, answersPartial } = found;
 	return {
 		...base,
 		view: 'event' as const,
@@ -99,8 +103,9 @@ export async function load({ params, locals, url, setHeaders }) {
 		actorDid: group.did,
 		rkey: params.rkey,
 		hostProfile: { did: group.did, handle: group.handle ?? undefined, displayName: group.name },
-		// No one else's answers are read: each sits in its member's own repo.
-		attendees: { going: [], interested: [], goingCount: 0, interestedCount: 0 },
+		// Who is going, for members; each answer sits in its member's own repo.
+		attendees,
+		answersPartial,
 		viewerRsvpStatus: viewerStatus,
 		/** Shown as members-only only while its calendar is, as read now. */
 		calendarPrivacy: privacy,

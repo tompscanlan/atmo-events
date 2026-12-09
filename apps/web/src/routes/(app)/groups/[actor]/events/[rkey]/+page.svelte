@@ -44,6 +44,11 @@
 					now.
 				{/if}
 			</p>
+			{#if data.answersPartial}
+				<p class="text-base-600 dark:text-base-400 text-sm" data-testid="answers-partial">
+					Some members' RSVPs couldn't be read just now, so there may be more than these.
+				</p>
+			{/if}
 			{#if !data.canRsvp}
 				<p class="text-base-600 dark:text-base-400 text-sm" role="status">
 					To RSVP, allow atmo to act for you in groups on

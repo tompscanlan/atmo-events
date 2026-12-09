@@ -310,6 +310,53 @@ export async function readOwnRsvp(
 	return answers?.get(rkey)?.find((answer) => answer.status !== null)?.status ?? null;
 }
 
+/** The most members whose answers an event's page reads. */
+export const ANSWERING_LIMIT = 100;
+
+export interface EventAnswers {
+	/** Each member's newest answer to the event whose status this site knows. */
+	byMember: Map<string, RsvpStatus>;
+	/** A member's answers could not be read, the list of who writes there could not, or it stopped
+	 *  at the limit: there may be more answers than these. */
+	partial: boolean;
+}
+
+/** Who answered the event, for a member reading its page: each writer in the calendar, as its
+ *  authority tracks them, read for their own answers there with the reader's own access, as a
+ *  private event's page reads its guests'. The group itself writes events, never answers. Never
+ *  throws: what could not be read makes it `partial`. */
+export async function readEventAnswers(
+	reader: SpaceReader,
+	groupDid: string,
+	rkey: string,
+	space: string
+): Promise<EventAnswers> {
+	const byMember = new Map<string, RsvpStatus>();
+	let writers: string[];
+	try {
+		writers = (await reader.writers(space))
+			.filter((writer) => !writer.empty && writer.did !== groupDid)
+			.map((writer) => writer.did);
+	} catch (e) {
+		console.info(`[groups] a calendar's writers unread: ${errorKind(e)}`);
+		return { byMember, partial: true };
+	}
+	let partial = writers.length > ANSWERING_LIMIT;
+	await Promise.all(
+		writers.slice(0, ANSWERING_LIMIT).map(async (did) => {
+			try {
+				const answers = (await readOwnAnswers(reader, groupDid, did, space)).get(rkey) ?? [];
+				const status = answers.find((answer) => answer.status !== null)?.status;
+				if (status) byMember.set(did, status);
+			} catch (e) {
+				console.info(`[groups] a member's answers unread: ${errorKind(e)}`);
+				partial = true;
+			}
+		})
+	);
+	return { byMember, partial };
+}
+
 /** Not over yet, soonest first. */
 export function upcoming(events: FlatEventRecord[], now = Date.now()): FlatEventRecord[] {
 	return events

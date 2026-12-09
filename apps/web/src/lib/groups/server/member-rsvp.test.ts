@@ -14,7 +14,9 @@ import {
 } from './__fixtures__/group-calendar';
 import { forgetGroups } from './groups';
 
-const mocks = vi.hoisted(() => ({ networkFetch: vi.fn<typeof fetch>() }));
+const mocks = vi.hoisted(() => ({ networkFetch: vi.fn<typeof fetch>(), namePeople: vi.fn() }));
+// Names from what atmo's index already holds: here, Carol's alone.
+vi.mock('#lib/private-events/server/events.js', () => ({ namePeople: mocks.namePeople }));
 vi.mock('#lib/atproto/network.js', () => ({
 	atprotoNetwork: () => ({
 		fetch: (input: RequestInfo | URL, init?: RequestInit) => mocks.networkFetch(input, init),
@@ -44,6 +46,8 @@ import {
 } from './member-rsvp';
 
 const BOB = 'did:plc:bob';
+const CAROL = 'did:plc:carol';
+const DAN = 'did:plc:dan';
 const EVENT_URI = `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/r1`;
 let calendar: ReturnType<typeof fakeCalendar>;
 const bob = (scope = `atproto ${GUEST_SCOPE}`) => ({
@@ -64,6 +68,17 @@ beforeEach(() => {
 	calendar.state.events.set('r1', event('Supper'));
 	calendar.state.readers.add(BOB);
 	mocks.networkFetch.mockImplementation(calendar.fetch);
+	mocks.namePeople.mockImplementation(
+		async (dids: string[]) =>
+			new Map(
+				dids.map((did) => [
+					did,
+					did === CAROL
+						? { did, handle: 'carol.test', value: { displayName: 'Carol' } }
+						: { did }
+				])
+			)
+	);
 	Object.assign(env, { OAUTH_STATES: memoryKV() });
 });
 
@@ -185,5 +200,53 @@ describe('an answer atmo.garden wrote, under a key of its own', () => {
 		calendar.state.readers.clear();
 		await deleteMembersOnlyRsvp(bob(), GROUP, 'r1');
 		expect(calendar.state.rsvps.size).toBe(0);
+	});
+});
+
+describe("who is going, on a members-only event's page", () => {
+	const answer = (did: string, status: string, event = 'r1') =>
+		calendar.state.rsvps.set(`${did}/3l${did.slice(8)}${event}`, {
+			$type: 'community.lexicon.calendar.rsvp',
+			status: `community.lexicon.calendar.rsvp#${status}`,
+			subject: { uri: `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/${event}`, cid: 'c' },
+			createdAt: '2026-11-01T00:00:00.000Z'
+		});
+
+	it("is read from each member's own answer, and named without the index learning of them", async () => {
+		answer(BOB, 'going');
+		answer(CAROL, 'interested');
+		answer(DAN, 'notgoing');
+		answer(DAN, 'going', 'r2');
+		const page = await readMembersOnlyEventPage(bob(), PINNED, 'r1');
+		expect(page?.attendees).toMatchObject({
+			going: [{ did: BOB, name: BOB }],
+			interested: [{ did: CAROL, name: 'Carol', handle: 'carol.test' }],
+			goingCount: 1,
+			interestedCount: 1
+		});
+		expect(page?.answersPartial).toBe(false);
+		expect(mocks.namePeople).toHaveBeenCalledWith(expect.arrayContaining([BOB, CAROL]), {
+			indexedOnly: true
+		});
+		expect(mocks.namePeople.mock.calls[0][0]).toHaveLength(2);
+	});
+
+	it('shows their own answer as just saved, and none from no one', async () => {
+		const cid = await shownCid();
+		expect((await readMembersOnlyEventPage(bob(), PINNED, 'r1'))?.attendees.goingCount).toBe(0);
+		expect(mocks.namePeople).not.toHaveBeenCalled();
+		await putMembersOnlyRsvp(bob(), GROUP, { rkey: 'r1', status: 'interested', cid });
+		expect((await readMembersOnlyEventPage(bob(), PINNED, 'r1'))?.attendees).toMatchObject({
+			interested: [{ did: BOB }],
+			goingCount: 0
+		});
+	});
+
+	it("says there may be more when a member's answers or the list of writers could not be read", async () => {
+		answer(CAROL, 'going');
+		calendar.state.refuse.set('com.atproto.space.listWriters', new Response('', { status: 502 }));
+		const page = await readMembersOnlyEventPage(bob(), PINNED, 'r1');
+		expect(page?.event).toMatchObject({ name: 'Supper' });
+		expect(page?.answersPartial).toBe(true);
 	});
 });

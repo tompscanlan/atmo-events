@@ -6,7 +6,8 @@
 // own access, which also proves the host lets them see it).
 import { isGroupsError, isRefusal } from '@atmo-dev/groups';
 import { createSpaceRepo } from '@atmo-dev/groups/space';
-import type { FlatEventRecord } from '#lib/contrail.js';
+import { buildAttendee, type AttendeeInfo, type FlatEventRecord } from '#lib/contrail.js';
+import { namePeople } from '#lib/private-events/server/events.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import { RSVP_COLLECTION, type RsvpStatus } from '#lib/private-events/ids.js';
 import { holdsGuestGrant } from '#lib/private-events/scopes.js';
@@ -16,6 +17,7 @@ import {
 	isUngranted,
 	readCalendarPrivacy,
 	readMembersOnlyEvent,
+	readEventAnswers,
 	readOwnAnswers,
 	readOwnRsvp,
 	type CalendarPrivacy
@@ -51,15 +53,53 @@ export async function pinnedGroup(groupDid: string): Promise<PinnedGroup | null>
 	return origin ? { did: groupDid, origin } : null;
 }
 
+export interface MembersOnlyAttendees {
+	going: AttendeeInfo[];
+	interested: AttendeeInfo[];
+	goingCount: number;
+	interestedCount: number;
+}
+
+export const NO_ATTENDEES: MembersOnlyAttendees = {
+	going: [],
+	interested: [],
+	goingCount: 0,
+	interestedCount: 0
+};
+
 export interface MembersOnlyEventPage {
 	event: FlatEventRecord;
 	viewerStatus: RsvpStatus | null;
 	/** Whether its calendar is still for members alone, as read now. */
 	privacy: CalendarPrivacy;
+	/** Who is going and interested, for members: each member's answer sits in their own repo. */
+	attendees: MembersOnlyAttendees;
+	/** Some answers could not be read, so there may be more than these. */
+	answersPartial: boolean;
 }
 
-/** Null when the member may not see it, or it is not there, alike. Only their own RSVP is read: each
- *  member's sits in their own repo. */
+/** The members going and interested, named from what atmo's index already holds and their own
+ *  handles, so the index never learns who answered a members-only event. */
+async function attendeesOf(answers: Map<string, RsvpStatus>): Promise<MembersOnlyAttendees> {
+	const shown = [...answers].filter(
+		(entry): entry is [string, 'going' | 'interested'] => entry[1] !== 'notgoing'
+	);
+	if (shown.length === 0) return NO_ATTENDEES;
+	const people = await namePeople(
+		shown.map(([did]) => did),
+		{ indexedOnly: true }
+	);
+	const going: AttendeeInfo[] = [];
+	const interested: AttendeeInfo[] = [];
+	for (const [did, status] of shown) {
+		const attendee = buildAttendee(did, status, [people.get(did) ?? { did }]);
+		(status === 'going' ? going : interested).push(attendee);
+	}
+	return { going, interested, goingCount: going.length, interestedCount: interested.length };
+}
+
+/** Null when the member may not see it, or it is not there, alike. Every member's answer is read
+ *  from their own repo in the calendar, with this member's own access. */
 export async function readMembersOnlyEventPage(
 	caller: CallerSession,
 	group: PinnedGroup,
@@ -69,11 +109,21 @@ export async function readMembersOnlyEventPage(
 	const space = calendarSpaceUri(group.did);
 	const event = await readMembersOnlyEvent(reader, group.did, rkey, space);
 	if (!event) return null;
-	const [viewerStatus, privacy] = await Promise.all([
+	const [viewerStatus, privacy, answers] = await Promise.all([
 		readOwnRsvp(reader, group.did, caller.did, rkey, space),
-		readCalendarPrivacy(reader, group.did, space)
+		readCalendarPrivacy(reader, group.did, space),
+		readEventAnswers(reader, group.did, rkey, space)
 	]);
-	return { event, viewerStatus, privacy };
+	// Their own as just read, which may be newer than the authority's list of writers.
+	if (viewerStatus) answers.byMember.set(caller.did, viewerStatus);
+	else answers.byMember.delete(caller.did);
+	return {
+		event,
+		viewerStatus,
+		privacy,
+		attendees: await attendeesOf(answers.byMember),
+		answersPartial: answers.partial
+	};
 }
 
 /** `cid` is the event's as the page showed it, so no one answers a version they never saw. */

@@ -299,6 +299,19 @@ export function fakeCalendar() {
 			return Response.json({ credential: `credential:${who}` });
 		}
 		const q = url.searchParams;
+		// The writers the authority tracks in the calendar: the group, and each member with an
+		// answer there.
+		if (url.pathname.endsWith('listWriters')) {
+			const refused = state.refuse.get('com.atproto.space.listWriters');
+			if (refused) return refused.clone();
+			if (!spaceAt(q.get('space'))) return fail(400, 'SpaceNotFound');
+			const members = new Set([...state.rsvps.keys()].map((key) => key.split('/')[0]));
+			const repos = [GROUP, ...members].map((repo) => ({
+				$type: 'com.atproto.space.defs#repoWrite',
+				repo
+			}));
+			return Response.json({ repos, cursor: null });
+		}
 		if (url.pathname.endsWith('listRecords')) {
 			const repo = q.get('repo')!;
 			// A member's own RSVPs, in their repo there.
