@@ -106,3 +106,19 @@ export function policyFit(
 		? { state: 'ready', posters, membersRead }
 		: { state: 'unusable', posters: [], membersRead };
 }
+
+/** `policyFit`, with members counted by the group's default roles when `member` reads nothing
+ *  there: a group may rename or delete `member`, and the role it gives everyone who joins is the one
+ *  its role record marks `default`. `defaultRoles` is asked only then, and none leaves the first
+ *  answer, so setting a calendar up and approving a link again read a policy alike. */
+export async function policyFitByDefaults(
+	groupDid: string,
+	space: string,
+	policy: GroupPolicy | null,
+	defaultRoles: () => Promise<string[]>
+): Promise<PolicyFit> {
+	const fit = policyFit(groupDid, space, policy);
+	if (fit.state !== 'unusable' || fit.membersRead) return fit;
+	const defaults = await defaultRoles();
+	return defaults.length > 0 ? policyFit(groupDid, space, policy, defaults) : fit;
+}

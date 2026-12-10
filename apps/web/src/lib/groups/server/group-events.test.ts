@@ -451,6 +451,18 @@ describe('a link approved before members-only events were turned on', () => {
 		await expect(onApproval()).rejects.toThrow();
 	});
 
+	it("counts members by the group's default role, as setting the calendar up does, when it isn't `member`", async () => {
+		const [admin] = READY_POLICY.grants;
+		calendar.state.policy = {
+			...READY_POLICY,
+			grants: [admin, { ...admin, role: 'event-writer' }, { role: 'people', read: true }]
+		};
+		calendar.state.roles.set('people', { default: true, createdAt: '2026-11-01T00:00:00.000Z' });
+		calendar.state.memberships.set(BOB, ['people', 'event-writer']);
+		expect(await readCalendarSpace(writer())).toMatchObject({ state: 'ready' });
+		expect(await onApproval()).toBe('ready');
+	});
+
 	it("is asked for a page only with a sign-in that may read the calendar, and is null when it can't be read", async () => {
 		vi.spyOn(console, 'info').mockImplementation(() => {});
 		calendar.state.memberships.set(BOB, ['member', 'event-writer']);

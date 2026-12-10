@@ -21,13 +21,18 @@ import { holdsGuestGrant } from '#lib/private-events/scopes.js';
 import { mainSchema as eventSchema } from '../../../lexicon-types/types/community/lexicon/calendar/event';
 import { CALENDAR_SPACE_TYPE, calendarSpaceUri, membersOnlyEventUri } from '../calendar';
 import { GROUP_EVENT_COLLECTION, SELF_KEY } from '../ids';
-import { calendarPolicy, policyFit, postingRolesOf } from './calendar-policy';
+import { calendarPolicy, policyFitByDefaults, postingRolesOf } from './calendar-policy';
 import { readCalendarPrivacy, readPublishedPolicy, type CalendarPrivacy } from './calendar-read';
 import type { GroupWriter } from './context';
 import { groups } from './groups';
 import { personAt } from './host';
 import { pinnedGroup } from './member-rsvp';
-import { isPermissionRefusal, readRolesAsPerson, type PinnedGroup } from './person';
+import {
+	defaultRolesAsPerson,
+	isPermissionRefusal,
+	readRolesAsPerson,
+	type PinnedGroup
+} from './person';
 import { errorKind, isLinkBroken, isRecordNotFound, isRoleRefused, xrpc } from './xrpc';
 
 const REFUSALS = {
@@ -122,12 +127,10 @@ async function checkSpace(writer: GroupWriter, space: string): Promise<CheckedSp
 		console.error(`[groups] the calendar space could not be checked: ${errorKind(e)}`);
 		return unread('unchecked', space);
 	}
-	const fit = policyFit(writer.did, space, policy);
-	if (fit.state !== 'unusable' || fit.membersRead) return { ...fit, space };
-	// `member` is the spec's convention, which a group may rename or delete: the role it gives
-	// everyone who joins is the one its role record marks `default`.
-	const defaults = await defaultRoles(writer);
-	return { ...(defaults.length > 0 ? policyFit(writer.did, space, policy, defaults) : fit), space };
+	return {
+		...(await policyFitByDefaults(writer.did, space, policy, () => defaultRoles(writer))),
+		space
+	};
 }
 
 /** The group's roles, read as the group from its members space; none when the link may not read
@@ -204,7 +207,9 @@ export async function membersOnlyOnApproval(
 		})
 	]);
 	const policy = published && parsePublishedPolicy(published);
-	const fit = policy ? policyFit(group.did, space, policy) : null;
+	const fit = policy
+		? await policyFitByDefaults(group.did, space, policy, () => defaultRolesAsPerson(caller, group))
+		: null;
 	if (fit?.state !== 'ready' || !roles) return null;
 	return roles.some((role) => fit.posters.includes(role)) ? 'ready' : 'no-role';
 }
