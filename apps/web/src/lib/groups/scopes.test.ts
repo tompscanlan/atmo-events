@@ -94,7 +94,7 @@ describe('what a group session may do, by the scope its host granted', () => {
 		`space:community.lexicon.calendar.collection?authority=${GROUP}&skey=${skey}&collection=community.lexicon.calendar.event&${actions.map((a) => `action=${a}`).join('&')}`;
 	const ALL = ['read', 'create', 'update', 'delete'];
 
-	it.each([
+	it.each<[string, string[], boolean]>([
 		['every action, in one grant at `self`', [at('self', ...ALL)], true],
 		// Each action is asked of the scope on its own, so grants that add up to all of them hold.
 		[
@@ -108,10 +108,11 @@ describe('what a group session may do, by the scope its host granted', () => {
 			false
 		],
 		['every action at another key', [at('a', ...ALL)], false],
-		...ALL.map(
-			(missing) =>
-				[`all but ${missing}`, [at('self', ...ALL.filter((a) => a !== missing))], false] as const
-		)
+		...ALL.map((missing): [string, string[], boolean] => [
+			`all but ${missing}`,
+			[at('self', ...ALL.filter((a) => a !== missing))],
+			false
+		])
 	])('posts members-only events with %s: %s', (_, grants, posts) => {
 		expect(groupAbilities(grants.join(' '), GROUP).membersOnly).toBe(posts);
 	});
