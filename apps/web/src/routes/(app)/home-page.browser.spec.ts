@@ -205,4 +205,24 @@ describe('Your events on the home page', () => {
 		expect(shown(body)).toContain('Members-only event · Knitters');
 		expect(body).not.toContain('/private/3ldinner/picture/');
 	});
+
+	it('puts a members-only event’s lock line under the title, and the card’s link points at it', async () => {
+		await markup(
+			{
+				[DINNER.uri]: {
+					href: '/groups/did%3Aplc%3Agroup/events/3ldinner',
+					group: { name: 'Knitters' }
+				}
+			},
+			{ mine: [DINNER] }
+		);
+		const card = document.querySelector('[data-testid="your-members-only-event"]')!;
+		const link = card.querySelector('a')!;
+		const note = document.getElementById(privateNoteId(DINNER.uri))!;
+		expect(link.getAttribute('aria-describedby')).toBe(note.id);
+		expect(link.contains(note)).toBe(true);
+		const title = link.querySelector('h3')!;
+		expect(title.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(card.lastElementChild).toBe(link);
+	});
 });
