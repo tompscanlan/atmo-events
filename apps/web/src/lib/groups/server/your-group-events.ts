@@ -3,6 +3,7 @@
 // written in. Each is read with their own access at the group's host, so the host still decides;
 // one they were taken out of, or that is gone, is left out. Each group is read on its own, and one
 // that fails or is slow is left out alone. Nothing here is kept, and nothing reaches the index.
+import { parseSpaceUri } from '@atmo-dev/groups/ids';
 import type { FlatEventRecord } from '#lib/contrail.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import type { RsvpStatus } from '#lib/private-events/ids.js';
@@ -25,13 +26,11 @@ export interface MyGroupEvent {
 	group: { name: string };
 }
 
-/** The group and key of a calendar space, in either address form a PDS may list it in. */
+/** The group and key of a calendar space, in either address form a PDS may list it in: the
+ *  package's, or the earlier `at://{authority}/space/{type}/{key}`. */
 function calendarOf(uri: string): { groupDid: string; key: string } | null {
-	const match =
-		/^at:space\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(uri) ??
-		/^at:\/\/([^/]+)\/space\/([^/]+)\/([^/]+)$/.exec(uri);
-	if (!match || match[2] !== CALENDAR_SPACE_TYPE) return null;
-	return { groupDid: match[1], key: match[3] };
+	const space = parseSpaceUri(uri.replace(/^at:\/\/([^/]+)\/space\//, 'at:space/$1/'));
+	return space?.type === CALENDAR_SPACE_TYPE ? { groupDid: space.authority, key: space.key } : null;
 }
 
 export interface MyGroupEvents {

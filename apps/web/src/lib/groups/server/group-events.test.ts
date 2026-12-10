@@ -24,15 +24,23 @@ vi.mock('#lib/atproto/network.js', () => ({
 }));
 // Where each account's repo is, and the key its host's answers are checked with.
 vi.mock('@svelte-atproto/oauth/network', async () => {
-	const { didDocument } = await import('./__fixtures__/group-calendar');
+	const { didDocument, GROUP, HOST, MEMBER_PDS } = await import('./__fixtures__/group-calendar');
 	return {
 		createDidDocumentResolver: () => ({ resolve: async (did: string) => didDocument(did) }),
-		createHandleResolver: () => ({ resolve: async () => null })
+		createHandleResolver: () => ({ resolve: async () => null }),
+		createActorResolver: () => ({
+			resolve: async (did: string) => ({
+				did,
+				handle: 'handle.invalid',
+				pds: did === GROUP ? HOST : MEMBER_PDS
+			})
+		})
 	};
 });
 
 import { CALENDAR_POLICY, calendarPolicy } from './calendar-policy';
 import {
+	calendarOnApproval,
 	calendarSpaceState,
 	deleteMembersOnlyEvent,
 	GroupEventRefused,
@@ -441,6 +449,19 @@ describe('a link approved before members-only events were turned on', () => {
 		expect(await onApproval()).toBeNull();
 		calendar.state.readers.delete(BOB);
 		await expect(onApproval()).rejects.toThrow();
+	});
+
+	it("is asked for a page only with a sign-in that may read the calendar, and is null when it can't be read", async () => {
+		vi.spyOn(console, 'info').mockImplementation(() => {});
+		calendar.state.memberships.set(BOB, ['member', 'event-writer']);
+		const bob = { did: BOB, scope: `atproto ${GUEST_SCOPE}`, handle: calendar.personHandle(BOB) };
+		expect(await calendarOnApproval(bob, GROUP)).toBe('ready');
+		const sent = calendar.state.sent.length;
+		expect(await calendarOnApproval({ ...bob, scope: 'atproto' }, GROUP)).toBeNull();
+		expect(await calendarOnApproval(null, GROUP)).toBeNull();
+		expect(calendar.state.sent).toHaveLength(sent);
+		calendar.state.readers.delete(BOB);
+		expect(await calendarOnApproval(bob, GROUP)).toBeNull();
 	});
 });
 

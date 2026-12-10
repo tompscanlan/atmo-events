@@ -6,7 +6,7 @@
 // Writing an event there as the group takes a grant in that space's own policy, since the group
 // host counts a role record's `space:` permissions there only for labels (Policy::writes and
 // label_writes in its rbac.rs), though the spec counts them too.
-import { holdsSpace, type GroupPolicy, type GroupRole } from '@atmo-dev/groups';
+import { holdsSpace, mayRead, type GroupPolicy, type GroupRole } from '@atmo-dev/groups';
 import { ADMIN_ROLE, MEMBER_ROLE } from '@atmo-dev/groups/ids';
 import { CALENDAR_SPACE_TYPE, calendarSkeyOf } from '../calendar';
 import { GROUP_EVENT_COLLECTION, SELF_KEY } from '../ids';
@@ -101,7 +101,7 @@ export function policyFit(
 	// A role with `write` puts its holders' records there, a member's RSVP among them, in the writer
 	// set, whose records reach every reader: members see each other's RSVPs, as this site's own
 	// policy lets them, so a calendar is used with `write` or without it.
-	const membersRead = policy.grants.some((grant) => readers.includes(grant.role) && grant.read);
+	const membersRead = mayRead(policy, readers);
 	return membersRead && posters.length > 0
 		? { state: 'ready', posters, membersRead }
 		: { state: 'unusable', posters: [], membersRead };
