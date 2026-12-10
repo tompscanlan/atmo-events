@@ -242,6 +242,50 @@ async function personFor(who) {
 	});
 }
 
+// ---------- the proxy's 504s, told apart from atmo's own 5xx ----------
+// On Docker Desktop the network's proxy (nginx) answers 504 in bursts, mostly for script chunks;
+// the page then shows SvelteKit's error page or a dynamic import fails, and the next click is
+// lost. That is the proxy's doing, not atmo's: a page load that meets it is reloaded, at most
+// PROXY_RELOADS times, and every reload is logged. A 5xx atmo itself sends for a page or a remote
+// call is never reloaded away: it fails the step.
+const PROXY_RELOADS = 3;
+/** Each page's signs of proxy trouble, in order; a load looks at those since it started. */
+const trouble = new WeakMap();
+const troubleOf = (page) => {
+	if (!trouble.has(page)) trouble.set(page, []);
+	return trouble.get(page);
+};
+/** Responses still being told apart (their body is read for that); a load waits for them. */
+const classifying = new Set();
+/** atmo's own 5xx for a page or a remote call during the step now running. */
+let appErrors = [];
+/** Every sign of proxy trouble and every reload for it, for the run's record. */
+const proxySeen = [];
+const proxyReloads = [];
+const IMPORT_FAILED =
+	/failed to fetch dynamically imported module|importing a module script failed|error loading dynamically imported module|unable to preload css/i;
+/** nginx's own 502, 503 or 504 page, not an answer of atmo's. */
+const fromProxy = (status, body) =>
+	[502, 503, 504].includes(status) && (body === '' || /nginx|gateway time-?out|bad gateway|service temporarily unavailable/i.test(body));
+function proxyTrouble(key, page, what) {
+	troubleOf(page).push(what);
+	proxySeen.push({ step: CURRENT, page: key, what });
+	log(`       [${key}] [proxy] ${what}`);
+}
+/** Sorts a 5xx from atmo or the host into the proxy's (reloaded) and atmo's own (fails the step). */
+async function onServerError(key, page, r) {
+	const u = new URL(r.url());
+	const what = `${r.status()} ${r.request().method()} ${u.origin}${u.pathname}`;
+	if (u.origin === HOST) return log(`       [${key}] ${what}`);
+	// A script chunk is a file the build made; a 5xx for one is the way there, whatever it says.
+	if (u.pathname.startsWith('/_app/immutable/')) return proxyTrouble(key, page, `${what} (a script chunk)`);
+	const body = await r.text().catch(() => '');
+	if (fromProxy(r.status(), body)) return proxyTrouble(key, page, `${what} (the proxy's own answer)`);
+	log(`       [${key}] ${what}`);
+	const kind = u.pathname.startsWith('/_app/remote') ? 'remote call' : r.request().resourceType() === 'document' ? 'page' : null;
+	if (kind) appErrors.push({ page: key, what: `${what} (a ${kind})`, body: body.slice(0, 4_000) });
+}
+
 // ---------- browsers ----------
 const browser = await chromium.launch({ headless: process.env.WALK_HEADED !== '1' });
 const pages = {};
@@ -259,11 +303,24 @@ async function pageFor(key, { fresh = false } = {}) {
 	await context.route('**/xrpc/org.atgrp.internal.searchActors?*', (route) => route.fulfill({ json: { actors: [] } }));
 	const page = await context.newPage();
 	page.setDefaultTimeout(30_000);
-	page.on('pageerror', (e) => log(`       [${key}] browser error: ${e.message.slice(0, 200)}`));
+	page.on('pageerror', (e) => {
+		log(`       [${key}] browser error: ${e.message.slice(0, 200)}`);
+		if (IMPORT_FAILED.test(e.message)) proxyTrouble(key, page, `a failed import: ${e.message.split('\n')[0]}`);
+	});
+	page.on('console', (m) => {
+		if (m.type() === 'error' && IMPORT_FAILED.test(m.text())) proxyTrouble(key, page, `a failed import: ${m.text().split('\n')[0]}`);
+	});
+	page.on('requestfailed', (q) => {
+		const u = new URL(q.url());
+		if (u.origin === ATMO && u.pathname.startsWith('/_app/immutable/'))
+			proxyTrouble(key, page, `${q.failure()?.errorText ?? 'failed'} GET ${u.origin}${u.pathname} (a script chunk)`);
+	});
 	page.on('response', (r) => {
 		const o = new URL(r.url()).origin;
-		if (r.status() >= 500 && (o === ATMO || o === HOST))
-			log(`       [${key}] ${r.status()} ${r.request().method()} ${r.url().split('?')[0]}`);
+		if (r.status() < 500 || (o !== ATMO && o !== HOST)) return;
+		const sorting = onServerError(key, page, r).catch((e) => log(`       [${key}] a 5xx unread: ${e.message}`));
+		classifying.add(sorting);
+		sorting.finally(() => classifying.delete(sorting));
 	});
 	pages[key] = page;
 	lastPage = page;
@@ -294,14 +351,36 @@ async function describe(page, label) {
 	log(`       ${label}: buttons: ${[...new Set(buttons)].join(' | ').slice(0, 500)}`);
 	log(`       ${label}: says: ${(await text(page, 'main')).slice(0, 900) || (await text(page)).slice(0, 900)}`);
 }
+/** Loads `url` and answers its status. Reloads it while the proxy, not atmo, spoiled the load. */
 const goto = async (page, url) => {
 	lastPage = page;
-	const res = await page.goto(url, { waitUntil: 'networkidle', timeout: 90_000 }).catch((e) => {
-		log(`       goto ${url}: ${e.message.split('\n')[0]}`);
-		return null;
-	});
-	await hydrated(page);
-	return res?.status();
+	const where = url.split('?')[0];
+	for (let reload = 0; ; reload++) {
+		const since = troubleOf(page).length;
+		const res = await page.goto(url, { waitUntil: 'networkidle', timeout: 90_000 }).catch((e) => {
+			log(`       goto ${url}: ${e.message.split('\n')[0]}`);
+			return null;
+		});
+		await hydrated(page);
+		await Promise.all([...classifying]);
+		const status = res?.status();
+		const seen = troubleOf(page).slice(since);
+		const errorPage = await page.getByText(/a little turbulence/i).first().isVisible().catch(() => false);
+		if (!seen.length) {
+			// With no sign of the proxy's, an error page is atmo's own: left for the step to see.
+			if (errorPage) log(`       atmo's error page at ${where} (${status}), with no proxy trouble seen: not reloaded`);
+			return status;
+		}
+		const why = seen.join('; ') + (errorPage ? '; the error page shows' : '');
+		if (reload >= PROXY_RELOADS) {
+			log(`       [proxy] still spoiled after ${PROXY_RELOADS} reloads of ${where}: going on as it is`);
+			proxyReloads.push({ step: CURRENT, url: where, why, outcome: 'gave up' });
+			return status;
+		}
+		log(`       [proxy] ${where}: reload ${reload + 1} of ${PROXY_RELOADS}`);
+		proxyReloads.push({ step: CURRENT, url: where, why, outcome: `reload ${reload + 1} of ${PROXY_RELOADS}` });
+		await sleep(1_000 * (reload + 1));
+	}
 };
 
 /** Drives the pages a click led to (the PDS's sign-in and consent, the group host's console) until
@@ -1098,11 +1177,8 @@ step('members', 'an-answer-written-as-atmo-garden-writes-one', async () => {
 	let mine = await ownAnswers(ALICE, S.g2, S.moRkey);
 	check('Remove deletes it from her repo', mine.length === 0, JSON.stringify(mine.map((r) => keyOf(r.uri))));
 	// Answered from a page loaded before an atmo.garden answer arrived: that answer is updated in place.
-	for (let i = 0; i < 4; i++) {
-		await goto(page, url);
-		if (await page.getByRole('button', { name: 'Interested', exact: true }).isEnabled({ timeout: 15_000 }).catch(() => false)) break;
-		note('the page did not load whole (the proxy answered 504); again');
-	}
+	await goto(page, url);
+	await page.getByRole('button', { name: 'Interested', exact: true }).isEnabled({ timeout: 15_000 }).catch(() => false);
 	await sleep(1500);
 	const second = await writeGarden('going');
 	note(`a second atmo.garden-style answer under ${second}, after her page loaded`);
@@ -1195,6 +1271,7 @@ for (const s of steps) {
 		continue;
 	}
 	const started = Date.now();
+	appErrors = [];
 	try {
 		await s.fn();
 	} catch (e) {
@@ -1202,6 +1279,17 @@ for (const s of steps) {
 		check(`the step ran to its end`, false, e.message);
 		if (s.section === 'setup') failedSetup = true;
 	}
+	await Promise.all([...classifying]);
+	if (appErrors.length)
+		check(
+			'atmo answered no 5xx of its own for a page or a remote call',
+			false,
+			appErrors.map((a) => `[${a.page}] ${a.what}\n${a.body}`).join('\n\n')
+		);
+	const failedHere = results.some((r) => r.step === CURRENT && !r.ok);
+	const proxyHere = proxySeen.filter((p) => p.step === CURRENT);
+	if (failedHere && proxyHere.length)
+		note(`the proxy spoiled ${proxyHere.length} request(s) in this step; a failure here may be the proxy's: ${proxyHere.map((p) => `[${p.page}] ${p.what}`).join('; ')}`);
 	await Promise.all(pending.splice(0));
 	log(`  (${((Date.now() - started) / 1000).toFixed(1)}s)`);
 }

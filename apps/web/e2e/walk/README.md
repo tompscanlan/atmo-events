@@ -69,3 +69,11 @@ WALK_FRESH=1 apps/web/e2e/walk/run-walk.sh       # new groups and sign-ins
 ```
 
 `setup` always runs what it still needs. `WALK_HEADED=1` shows the browser.
+
+## Things the walk does about its surroundings
+
+- **Proxy 504s.** On Docker Desktop the proxy answers 504 in bursts, mostly for script chunks.
+  When a page load meets one (a 5xx for a chunk, nginx's own 502/503/504 page, a failed dynamic
+  import), the walk reloads it, up to 3 times, and logs each reload as `[proxy]`. A 5xx from atmo
+  itself for a page or a remote call is never reloaded away: it fails the step. Clicks are not
+  retried; a step that fails after proxy trouble says so in a note.
