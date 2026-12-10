@@ -1,0 +1,5 @@
+#!/bin/bash
+# snowglobe (the linked source checkout) for this folder, with the settings Docker Desktop needs.
+cd "$(dirname "$0")"
+export SG_ROUTER=off SG_BIND=127.0.0.1
+exec snowglobe "$@"

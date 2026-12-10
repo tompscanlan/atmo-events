@@ -1,0 +1,68 @@
+# Throwaway local network for walking atmo-events groups branches against group host 0.15.0:
+# one PDS with spaces, group host 0.15.0 (snowglobe builds it), PLC, relay, Jetstream, Slingshot, CDN.
+# Every account is made up. Every command: SG_ROUTER=off SG_BIND=127.0.0.1 (Docker Desktop); ./sg does that.
+globe: atmoport
+
+pds:
+  - name: regular
+    image: ghcr.io/bluesky-social/pds:0.4.600@sha256:56a265473c54e76aa69902f73a6ec6eb44d90b49a40526a725bcf69ec3e22f93
+
+grouphosts:
+  - name: gh
+    kind: atgrp
+    env:
+      # an extra dnsmasq (atmoport-txt, see txt.sh) in the host DNS container answers the _lexicon TXT
+      DNS_SERVERS: "127.0.0.1:5353"
+
+services:
+  relay: auto
+  jetstream: true
+  slingshot: true
+  pdsls: false
+  cdn: true
+
+lexicons:
+  authority: regular
+  # Made by hand beside this file: apps/web/e2e/lexicons/* and atmo-groups' lexicons/org (../README.md).
+  publish: lexicons
+
+accounts:
+  - atmobot@regular
+  - alice@regular
+  - bob@regular
+  - carol@regular
+
+apps:
+  - name: atmo
+    local: { port: 5454 }
+    env:
+      CLOUDFLARE_INCLUDE_PROCESS_ENV: "true"
+      LOCAL_STATE_DIR: .wrangler/snowglobe-port
+      OAUTH_PUBLIC_URL: ${apps.atmo.url}
+      GROUP_HOST_URL: ${grouphosts.gh.url}
+      PUBLIC_PLC_URL: ${services.plc.url}
+      PUBLIC_SLINGSHOT_URL: ${services.slingshot.url}
+      PUBLIC_JETSTREAM_URL: ${services.jetstream.url}
+      PUBLIC_RELAY_URLS: ${services.relay.url}
+      PUBLIC_SIGNUP_PDS_URL: ${pds.regular.url}
+      BOT_IDENTIFIER: ${accounts.atmobot.handle}
+      BOT_APP_PASSWORD: ${accounts.atmobot.password}
+      BOT_PDS_URL: ${pds.regular.url}
+      PUBLIC_CDN_URL: ${services.cdn.url}
+  - name: walk
+    env:
+      WALK_ATMO: ${apps.atmo.url}
+      WALK_DOMAIN: ${domain}
+      WALK_PLC: ${services.plc.url}
+      WALK_PDS: ${pds.regular.url}
+      WALK_HOST: ${grouphosts.gh.url}
+      WALK_HOST_DID: ${grouphosts.gh.did}
+      ALICE_HANDLE: ${accounts.alice.handle}
+      ALICE_DID: ${accounts.alice.did}
+      ALICE_PASSWORD: ${accounts.alice.password}
+      BOB_HANDLE: ${accounts.bob.handle}
+      BOB_DID: ${accounts.bob.did}
+      BOB_PASSWORD: ${accounts.bob.password}
+      CAROL_HANDLE: ${accounts.carol.handle}
+      CAROL_DID: ${accounts.carol.did}
+      CAROL_PASSWORD: ${accounts.carol.password}
