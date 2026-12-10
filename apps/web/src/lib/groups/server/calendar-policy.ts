@@ -23,8 +23,7 @@ const EVENT_WRITE_GRANT = [`space:${CALENDAR_SPACE_TYPE}?collection=${GROUP_EVEN
  *  membership, but the spec gives a group's creator only `admin`, and a person may grant only the
  *  `read` they hold there.
  *
- *  This policy, `write` for `member` and `admin`, waits on Florian's answer to the calendar
- *  question; until then it may be dropped or changed. */
+ *  It is the policy atmo.garden gives the calendar it makes, so either app may make it. */
 export const CALENDAR_POLICY: GroupPolicy = {
 	publicRead: false,
 	unlisted: false,
