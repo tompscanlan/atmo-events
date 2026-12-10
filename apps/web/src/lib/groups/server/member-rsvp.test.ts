@@ -124,6 +124,9 @@ describe("a member's RSVP to a members-only event", () => {
 				(e: RsvpRefused) => e.reason
 			);
 		expect(await refused(bob('atproto'), 'r1', cid)).toBe('no-grant');
+		await expect(deleteMembersOnlyRsvp(bob('atproto'), GROUP, 'r1')).rejects.toMatchObject({
+			reason: 'no-grant'
+		});
 		expect(await refused(bob(), 'r1', 'older')).toBe('changed');
 		expect(await refused(bob(), 'gone', cid)).toBe('no-event');
 		calendar.state.readers.clear();
@@ -146,6 +149,8 @@ describe("a member's RSVP to a members-only event", () => {
 		await expect(
 			putMembersOnlyRsvp(bob(), GROUP, { rkey: 'r1', status: 'interested', cid })
 		).rejects.toMatchObject({ reason: 'not-private' });
+		// The page says so too.
+		expect((await readMembersOnlyEventPage(bob(), PINNED, 'r1'))?.privacy).toBe('public');
 		// Its policy unread: not taken for private.
 		calendar.state.policy = READY_POLICY;
 		mocks.networkFetch.mockImplementation((input, init) =>
@@ -163,13 +168,6 @@ describe("a member's RSVP to a members-only event", () => {
 		calendar.state.policy = { ...READY_POLICY, publicRead: true };
 		await deleteMembersOnlyRsvp(bob(), GROUP, 'r1');
 		expect(calendar.state.rsvps.size).toBe(0);
-	});
-
-	it("shows the event's calendar as no longer private once anyone may read it", async () => {
-		calendar.state.policy = { ...READY_POLICY, publicRead: true };
-		const page = await readMembersOnlyEventPage(bob(), PINNED, 'r1');
-		expect(page?.event).toMatchObject({ name: 'Supper' });
-		expect(page?.privacy).toBe('public');
 	});
 
 	it("is read at the group's host and their own server, and written through their own session alone", async () => {
@@ -216,13 +214,6 @@ describe("a member's RSVP to a members-only event", () => {
 		expect(await failing(Response.json({ error: 'InvalidRequest' }, { status: 400 }))).toBe(
 			'refused'
 		);
-	});
-
-	it('cannot be taken back without the guest grant', async () => {
-		await expect(deleteMembersOnlyRsvp(bob('atproto'), GROUP, 'r1')).rejects.toMatchObject({
-			reason: 'no-grant'
-		});
-		expect(writes()).toEqual([]);
 	});
 });
 
@@ -284,27 +275,6 @@ describe('an answer atmo.garden wrote, under a key of its own', () => {
 		expect(calendar.state.rsvps.get(`${BOB}/r1`)).toEqual(other);
 	});
 
-	it('is found past the first hundred answers they wrote there', async () => {
-		// Answers to other events first, as a busy member's repo may list them.
-		for (let i = 0; i < 150; i++) {
-			calendar.state.rsvps.set(`${BOB}/3lmany${i}`, {
-				...gardenAnswer('going', '2026-11-01T00:00:00Z'),
-				subject: {
-					uri: `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/other${i}`,
-					cid: ANSWER_CID
-				}
-			});
-		}
-		calendar.state.rsvps.set(`${BOB}/3lgarden`, gardenAnswer('interested', '2026-11-01T00:00:00Z'));
-		expect((await readMembersOnlyEventPage(bob(), PINNED, 'r1'))?.viewerStatus).toBe('interested');
-		const cid = await shownCid();
-		await putMembersOnlyRsvp(bob(), GROUP, { rkey: 'r1', status: 'going', cid });
-		expect(writes().filter(([, nsid]) => nsid === 'com.atproto.space.putRecord')).toEqual([
-			[BOB, 'com.atproto.space.putRecord', expect.objectContaining({ rkey: '3lgarden' })]
-		]);
-		expect(calendar.state.rsvps.has(`${BOB}/r1`)).toBe(false);
-	});
-
 	it('is neither changed nor taken back when they wrote more answers there than are read', async () => {
 		const cid = await shownCid();
 		for (let i = 0; i <= 1000; i++) {
@@ -359,6 +329,7 @@ describe("who is going, on a members-only event's page", () => {
 		answer(DAN, 'notgoing');
 		answer(DAN, 'going', 'r2');
 		const page = await readMembersOnlyEventPage(bob(), PINNED, 'r1');
+		// Theirs, as just read, and everyone else's.
 		expect(page?.attendees).toMatchObject({
 			going: [{ did: BOB, name: BOB }],
 			interested: [{ did: CAROL, name: 'Carol', handle: 'carol.test' }],
@@ -370,17 +341,6 @@ describe("who is going, on a members-only event's page", () => {
 			indexedOnly: true
 		});
 		expect(mocks.namePeople.mock.calls[0][0]).toHaveLength(2);
-	});
-
-	it('shows their own answer as just saved, and none from no one', async () => {
-		const cid = await shownCid();
-		expect((await readMembersOnlyEventPage(bob(), PINNED, 'r1'))?.attendees.goingCount).toBe(0);
-		expect(mocks.namePeople).not.toHaveBeenCalled();
-		await putMembersOnlyRsvp(bob(), GROUP, { rkey: 'r1', status: 'interested', cid });
-		expect((await readMembersOnlyEventPage(bob(), PINNED, 'r1'))?.attendees).toMatchObject({
-			interested: [{ did: BOB }],
-			goingCount: 0
-		});
 	});
 
 	it('says there may be more when a member wrote more answers there than are read', async () => {

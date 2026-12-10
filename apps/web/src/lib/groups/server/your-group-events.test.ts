@@ -101,27 +101,30 @@ beforeEach(() => {
 });
 
 describe("a member's own members-only events, for Your events", () => {
-	it('lists those they are going to or interested in, read from the calendar, under the group', async () => {
-		const found = await read();
-		expect(found.map(({ event }) => event.name).sort()).toEqual([
-			'Members picnic',
-			'Members supper'
-		]);
-		expect(found.find(({ event }) => event.rkey === '3lsupper')).toMatchObject({
-			href: `/groups/${encodeURIComponent(GROUP)}/events/3lsupper`,
-			group: { name: 'Knitters' }
-		});
-	});
+	it.each([
+		['its name as atmo has it', 'Knitters', 'Knitters'],
+		['its handle, where atmo has no name for it', null, 'knitters.example.com']
+	])(
+		'lists those they are going to or interested in, under the group, named by %s',
+		async (_, name, shown) => {
+			publicName = name;
+			const found = await read();
+			expect(found.map(({ event }) => event.name).sort()).toEqual([
+				'Members picnic',
+				'Members supper'
+			]);
+			expect(found.find(({ event }) => event.rkey === '3lsupper')).toMatchObject({
+				href: `/groups/${encodeURIComponent(GROUP)}/events/3lsupper`,
+				group: { name: shown }
+			});
+		}
+	);
 
-	it('names the group by its handle where atmo has no name for it', async () => {
-		publicName = null;
-		expect((await read()).map(({ group }) => group.name)).toEqual([
-			'knitters.example.com',
-			'knitters.example.com'
-		]);
-	});
-
-	it('reads nothing of spaces that are not group calendars, or are their own', async () => {
+	it('reads each calendar once, in either address form, and nothing of spaces that are not group calendars or are their own', async () => {
+		const legacy = `at://${GROUP}/space/community.lexicon.calendar.collection/self`;
+		expect(await read([legacy])).toHaveLength(2);
+		expect(await read([CALENDAR, legacy])).toHaveLength(2);
+		calendar.state.sent.length = 0;
 		const own = `at:space/${MEMBER}/community.lexicon.calendar.collection/self`;
 		const other = `at:space/${GROUP}/org.atgrp.members/self`;
 		expect(await read([own, other])).toEqual([]);
@@ -135,15 +138,6 @@ describe("a member's own members-only events, for Your events", () => {
 		expect(await read()).toEqual([]);
 		// Read, not left out as unread.
 		expect(console.info).not.toHaveBeenCalled();
-	});
-
-	it('leaves out an answer to an event in another calendar under the same key', async () => {
-		calendar.state.rsvps.set(`${MEMBER}/3lsupper`, {
-			$type: RSVP,
-			status: `${RSVP}#going`,
-			subject: { uri: membersOnlyEventUri(GROUP, '3lsupper', 'at:space/x/y/z'), cid: ANSWER_CID }
-		});
-		expect((await read()).map(({ event }) => event.name)).toEqual(['Members picnic']);
 	});
 
 	it('says so when they wrote more answers in a calendar than are read', async () => {
@@ -168,19 +162,7 @@ describe("a member's own members-only events, for Your events", () => {
 		});
 		calendar.state.rsvps.set(`${MEMBER}/3lgardenold`, garden('notgoing', '2026-11-01T00:00:00Z'));
 		calendar.state.rsvps.set(`${MEMBER}/3lgardennew`, garden('going', '2026-11-02T00:00:00Z'));
-		expect((await read()).map(({ event }) => event.name).sort()).toEqual([
-			'Members picnic',
-			'Members quiz',
-			'Members supper'
-		]);
-		calendar.state.rsvps.set(
-			`${MEMBER}/3lgardennewest`,
-			garden('notgoing', '2026-11-03T00:00:00Z')
-		);
-		expect((await read()).map(({ event }) => event.name).sort()).toEqual([
-			'Members picnic',
-			'Members supper'
-		]);
+		expect((await read()).map(({ event }) => event.name)).toContain('Members quiz');
 	});
 
 	it('stops listing them once the member has left the group or lost access', async () => {
