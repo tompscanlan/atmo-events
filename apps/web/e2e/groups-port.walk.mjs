@@ -1,16 +1,18 @@
 // A walk of atmo's public groups against a real group host on a local test network: browse, a
 // group's page, join, ask, cancel, leave, approve posting at the host, post, edit, delete, and
-// remove the approval. Not part of the app or its tests; run by hand against a dev server that is
-// already up on the network (scripts/walk.vite.config.ts).
+// remove the approval; then members-only events. Not part of the app or its tests; run by hand
+// against a built Worker already serving on the network: e2e/walk/run-walk.sh and its README.
 //
 // Settings, all from the environment (the network's own settings; nothing here prints a password):
 //   WALK_ATMO, WALK_PLC, WALK_PDS, WALK_HOST, WALK_HOST_DID, WALK_DOMAIN
 //   ALICE_/BOB_/CAROL_ HANDLE, DID, PASSWORD
-//   WALK_CRON_FILE   a file holding the dev server's CRON_SECRET
-//   WALK_EVIDENCE    a folder for screenshots, the log and state kept between runs
-//   WALK_ONLY        sections to run, comma separated (setup always runs what it still needs)
+//   WALK_CRON_FILE   a file holding the Worker's CRON_SECRET
+//   WALK_EVIDENCE    a folder for state kept between runs, and a folder per run under runs/
+//   WALK_ONLY        sections or step names to run, comma separated (setup always runs what it
+//                    still needs)
 //   WALK_FRESH=1     forget kept state (groups, browser sign-ins) and start over
 //   WALK_HEADED=1    show the browser
+//   WALK_APP_REV, WALK_APP_BRANCH   what was walked, for the run's own record
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -52,8 +54,9 @@ const CAROL = person('carol');
 const EVENTS = 'community.lexicon.calendar.event';
 
 // ---------- state kept between runs ----------
+const FRESH = process.env.WALK_FRESH === '1';
 const STATE_FILE = path.join(EVIDENCE, 'state.json');
-if (process.env.WALK_FRESH === '1') {
+if (FRESH) {
 	for (const f of fs.readdirSync(EVIDENCE))
 		if (f === 'state.json' || f.startsWith('browser-')) fs.rmSync(path.join(EVIDENCE, f));
 }
@@ -62,11 +65,17 @@ const keep = () => fs.writeFileSync(STATE_FILE, JSON.stringify(S, null, '\t'));
 S.run ??= Date.now().toString(36);
 const RUN = S.run;
 
+// ---------- this run's own folder: its log, pictures and record, apart from every other run ----------
+const STARTED = new Date();
+const RUN_DIR = path.join(EVIDENCE, 'runs', STARTED.toISOString().replace(/[:.]/g, '-'));
+fs.mkdirSync(RUN_DIR, { recursive: true });
+fs.writeFileSync(path.join(EVIDENCE, 'latest.txt'), RUN_DIR + '\n');
+
 // ---------- log, masked ----------
 const secrets = [ALICE, BOB, CAROL].map((p) => p.password).concat(CRON_SECRET);
 const JWT = /eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/g;
 const mask = (s) => secrets.reduce((t, x) => t.split(x).join('<hidden>'), String(s)).replace(JWT, '<jwt>');
-const LOG = path.join(EVIDENCE, `walk-${new Date().toISOString().replace(/[:.]/g, '-')}.log`);
+const LOG = path.join(RUN_DIR, 'walk.log');
 const log = (...a) => {
 	const line = mask(a.join(' '));
 	console.log(line);
@@ -233,7 +242,7 @@ const text = async (page, sel = 'body') =>
 	(await page.locator(sel).first().innerText({ timeout: 15_000 }).catch(() => '')).replace(/\s+/g, ' ');
 let shots = 0;
 async function shot(page, slug) {
-	const file = path.join(EVIDENCE, `${String(++shots).padStart(2, '0')}-${slug}.png`);
+	const file = path.join(RUN_DIR, `${String(++shots).padStart(2, '0')}-${slug}.png`);
 	await page.screenshot({ path: file, fullPage: true }).catch(() => {});
 	return file;
 }
@@ -447,7 +456,7 @@ step('browse', 'a-group-page-signed-out', async () => {
 // join, ask, cancel, leave
 // ====================================================================================
 step('join', 'bob-signs-in', async () => {
-	const page = await signInToAtmo(BOB, { fresh: process.env.WALK_FRESH === '1' });
+	const page = await signInToAtmo(BOB, { fresh: FRESH });
 	check('bob is signed in to atmo', await signedInAs(page));
 	if (S.loginDialog) note(`the login dialog said: ${S.loginDialog}`);
 	if (S.consent) note(`his server's consent page said: ${S.consent.slice(0, 900)}`);
@@ -550,7 +559,7 @@ step('join', 'bob-joins-the-open-group', async () => {
 // approve posting, post, edit, delete, remove the approval
 // ====================================================================================
 step('post', 'alice-signs-in-and-sees-the-offer', async () => {
-	const page = await signInToAtmo(ALICE, { fresh: process.env.WALK_FRESH === '1' });
+	const page = await signInToAtmo(ALICE, { fresh: FRESH });
 	check('alice is signed in to atmo', await signedInAs(page));
 	await goto(page, groupUrl(S.g1));
 	const first = page.getByRole('button', { name: /^join this group$|^allow/i }).first();
@@ -760,7 +769,7 @@ step('limits', 'a-plain-member-approves-and-is-told-their-role-does-not-post', a
 });
 
 step('limits', 'someone-who-is-no-member-cannot-approve', async () => {
-	const page = await signInToAtmo(CAROL, { fresh: process.env.WALK_FRESH === '1' });
+	const page = await signInToAtmo(CAROL, { fresh: FRESH });
 	await goto(page, groupUrl(S.g1));
 	const says = await text(page, 'main');
 	check('the group page offers her no posting', !/approve posting/i.test(says), says.slice(-200));
