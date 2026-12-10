@@ -12,6 +12,7 @@
 //                    still needs)
 //   WALK_FRESH=1     forget kept state (groups, browser sign-ins) and start over
 //   WALK_HEADED=1    show the browser
+//   WALK_VIDEO=0     no video of each browser
 //   WALK_APP_REV, WALK_APP_BRANCH   what was walked, for the run's own record
 import fs from 'node:fs';
 import path from 'node:path';
@@ -139,6 +140,10 @@ async function savePageOfFailure(r, page) {
 const note = (...a) => log(`       note: ${a.join(' ')}`);
 const steps = [];
 const step = (section, name, fn) => steps.push({ section, name, fn });
+/** What each step that ran did, in order, for the run's index: when, how long, its pictures, and
+ *  which browsers it used. */
+const ran = [];
+const ranNow = () => ran.at(-1);
 
 // ---------- plain requests ----------
 async function getJson(url, init) {
@@ -299,13 +304,51 @@ async function onServerError(key, page, r) {
 const browser = await chromium.launch({ headless: process.env.WALK_HEADED !== '1' });
 const pages = {};
 const storageFile = (key) => path.join(EVIDENCE, `browser-${key}.json`);
+// A video of each browser, from when it opens until it closes (WALK_VIDEO=0: none). Playwright
+// writes it when the browser closes; it is then named for the order it opened in and whose it is.
+const VIDEO_DIR = path.join(RUN_DIR, 'video');
+let videoOn = process.env.WALK_VIDEO !== '0';
+/** Each browser opened: whose, when, and its video once kept. */
+const videos = [];
+const VIEWPORT = { width: 1100, height: 900 };
+async function newContext(options) {
+	if (videoOn) {
+		try {
+			return await browser.newContext({ ...options, recordVideo: { dir: VIDEO_DIR, size: VIEWPORT } });
+		} catch (e) {
+			videoOn = false;
+			log(`       no video this run: ${e.message.split('\n')[0]}`);
+		}
+	}
+	return browser.newContext(options);
+}
+/** Closes a person's browser, keeping its video. */
+async function closePage(key) {
+	const page = pages[key];
+	if (!page) return;
+	delete pages[key];
+	const video = page.video();
+	await page.context().close().catch(() => {});
+	const seen = videos.find((v) => v.page === page);
+	if (!seen) return;
+	seen.closed = Date.now();
+	seen.page = null;
+	if (!video) return;
+	try {
+		fs.renameSync(await video.path(), path.join(VIDEO_DIR, seen.file));
+		seen.kept = true;
+	} catch (e) {
+		log(`       the video of ${key}'s browser was not kept: ${e.message.split('\n')[0]}`);
+	}
+}
 async function pageFor(key, { fresh = false } = {}) {
+	ranNow()?.browsers.add(key);
 	if (pages[key] && !fresh) return (lastPage = pages[key]);
-	if (pages[key]) await pages[key].context().close().catch(() => {});
+	if (pages[key]) await closePage(key);
 	const file = storageFile(key);
-	const context = await browser.newContext({
+	const context = await newContext({
 		ignoreHTTPSErrors: true,
-		viewport: { width: 1100, height: 900 },
+		viewport: VIEWPORT,
 		...(fs.existsSync(file) && !fresh ? { storageState: file } : {})
 	});
 	// The console's handle field asks a typeahead service on the real network; none is here.
@@ -333,6 +376,14 @@ async function pageFor(key, { fresh = false } = {}) {
 	});
 	pages[key] = page;
 	lastPage = page;
+	videos.push({
+		key,
+		page,
+		opened: Date.now(),
+		closed: null,
+		kept: false,
+		file: `${String(videos.length + 1).padStart(2, '0')}-${key}.webm`
+	});
 	return page;
 }
 const saveBrowser = (key) => pages[key]?.context().storageState({ path: storageFile(key) });
@@ -346,8 +397,10 @@ const hydrated = (page) =>
 const text = async (page, sel = 'body') =>
 	(await page.locator(sel).first().innerText({ timeout: 15_000 }).catch(() => '')).replace(/\s+/g, ' ');
 async function shot(page, slug) {
-	const file = path.join(RUN_DIR, `${nextShot()}-${slug}.png`);
-	await page.screenshot({ path: file, fullPage: true }).catch(() => {});
+	const name = `${nextShot()}-${slug}.png`;
+	const file = path.join(RUN_DIR, name);
+	const taken = await page.screenshot({ path: file, fullPage: true }).then(() => true, () => false);
+	if (taken) ranNow()?.shots.push(name);
 	return file;
 }
 /** What a page shows, for the log: where it is, its buttons and links' names, and its words. */
@@ -1381,44 +1434,147 @@ step('members', 'public-posting-still-works', async () => {
 	keep();
 });
 
+// ---------- the run's index: one page to review it by ----------
+const esc = (v) =>
+	String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const href = (name) => name.split('/').map(encodeURIComponent).join('/');
+const clock = (ms) => {
+	const t = Math.max(0, Math.floor(ms / 1000));
+	return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+};
+/** Writes index.html and results.json into the run's folder. Safe to call more than once. */
+function writeIndex() {
+	const failed = results.filter((r) => !r.ok);
+	const app = `${process.env.WALK_APP_BRANCH ?? '?'} @ ${process.env.WALK_APP_REV ?? '?'}`;
+	fs.writeFileSync(
+		path.join(RUN_DIR, 'results.json'),
+		JSON.stringify(
+			{
+				started: STARTED.toISOString(),
+				app,
+				run: RUN,
+				only: ONLY,
+				fresh: FRESH,
+				steps: ran.map((r) => ({ ...r, browsers: [...r.browsers] })),
+				checks: results,
+				proxyReloads,
+				proxySeen,
+				videos: videos.map(({ page, ...v }) => v)
+			},
+			null,
+			'\t'
+		)
+	);
+	const videoLinks = (r) =>
+		videos
+			.filter((v) => v.kept && r.browsers.has(v.key) && v.opened <= r.started + r.ms && (v.closed ?? Infinity) >= r.started)
+			.map((v) => {
+				const at = Math.max(0, r.started - v.opened);
+				return `<a href="video/${href(v.file)}#t=${Math.floor(at / 1000)}">${esc(v.key)} at ${clock(at)}</a>`;
+			})
+			.join(' · ');
+	const checkItem = (c) => {
+		const short = c.detail.length > 400 ? `${c.detail.slice(0, 400)} …` : c.detail;
+		const more = c.text ? ` <a href="${href(c.text)}">whole text</a>` : '';
+		const pic = c.shot ? ` <a href="${href(c.shot)}">picture</a>` : '';
+		return `<li class="${c.ok ? 'ok' : 'fail'}"><span class="mark">${c.ok ? 'ok' : 'FAIL'}</span> ${esc(c.label)}${more}${pic}${
+			short ? `<details><summary>text</summary><pre>${esc(short)}</pre></details>` : ''
+		}</li>`;
+	};
+	const stepBlock = (r, i) => {
+		const checks = results.filter((c) => c.step === r.name);
+		const bad = checks.filter((c) => !c.ok).length;
+		const state = r.skipped ? 'skipped' : bad ? 'fail' : 'pass';
+		const reloads = proxyReloads.filter((p) => p.step === r.name);
+		const pics = [...r.shots, ...checks.filter((c) => c.shot).map((c) => c.shot)];
+		return `<section class="step ${state}" id="s${i + 1}">
+<h2><span class="badge">${state === 'pass' ? 'pass' : state === 'fail' ? 'FAIL' : 'skipped'}</span> ${i + 1}. ${esc(r.name)} <small>${(r.ms / 1000).toFixed(1)}s</small></h2>
+${videoLinks(r) ? `<p class="video">video: ${videoLinks(r)}</p>` : ''}
+${checks.length ? `<ul class="checks">${checks.map(checkItem).join('\n')}</ul>` : ''}
+${reloads.length ? `<p class="proxy">reloaded for the proxy: ${reloads.map((p) => `${esc(p.url)} (${esc(p.outcome)}: ${esc(p.why)})`).join('; ')}</p>` : ''}
+${pics.length ? `<div class="pics">${pics.map((n) => `<a href="${href(n)}"><img loading="lazy" src="${href(n)}" alt="${esc(n)}"><span>${esc(n)}</span></a>`).join('')}</div>` : ''}
+</section>`;
+	};
+	const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Groups walk ${esc(STARTED.toISOString().slice(0, 16).replace('T', ' '))}</title>
+<style>
+:root { --bg: #fbfbfa; --fg: #1c1c1a; --muted: #6b6b66; --line: #e2e2de; --ok: #1f7a3a; --fail: #b3261e; --skip: #8a6d00; --card: #fff; }
+@media (prefers-color-scheme: dark) { :root { --bg: #161615; --fg: #ececea; --muted: #a3a39d; --line: #34342f; --ok: #6fcf8b; --fail: #ff8a80; --skip: #e0c050; --card: #1f1f1d; } }
+body { background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 1100px; padding: 16px; }
+h1 { font-size: 1.4rem; margin: 0 0 4px; } h2 { font-size: 1.05rem; margin: 0 0 6px; } small, .meta { color: var(--muted); }
+a { color: inherit; } .step { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--ok); border-radius: 6px; padding: 12px; margin: 12px 0; }
+.step.fail { border-left-color: var(--fail); } .step.skipped { border-left-color: var(--skip); }
+.badge { font-size: .75rem; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid currentColor; }
+.pass .badge { color: var(--ok); } .fail .badge { color: var(--fail); } .skipped .badge { color: var(--skip); }
+.checks { list-style: none; padding: 0; margin: 6px 0; } .checks li { margin: 2px 0; } .mark { font-weight: 600; display: inline-block; min-width: 3em; }
+li.ok .mark { color: var(--ok); } li.fail .mark { color: var(--fail); }
+details { margin-left: 3em; } pre { white-space: pre-wrap; word-break: break-word; font-size: .8rem; color: var(--muted); }
+.pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; margin-top: 8px; }
+.pics a { text-decoration: none; font-size: .75rem; color: var(--muted); } .pics img { width: 100%; height: 150px; object-fit: cover; object-position: top; border: 1px solid var(--line); border-radius: 4px; display: block; }
+.proxy, .video { font-size: .85rem; } .summary li { margin: 2px 0; }
+</style></head><body>
+<h1>Groups walk, ${esc(STARTED.toLocaleString())}</h1>
+<p class="meta">${esc(app)} · groups of run ${esc(RUN)}${FRESH ? ' (fresh)' : ''} · sections: ${esc(ONLY.length ? ONLY.join(', ') : 'all')}<br>
+${results.length - failed.length} of ${results.length} checks passed · ${ran.length} steps · ${proxyReloads.length} reload(s) for the proxy ·
+<a href="walk.log">log</a> · <a href="results.json">results.json</a></p>
+${failed.length ? `<h2>Failed</h2><ul class="summary">${failed.map((f) => `<li><a href="#s${ran.findIndex((r) => r.name === f.step) + 1}">${esc(f.step)}</a>: ${esc(f.label)}</li>`).join('')}</ul>` : ''}
+${videos.some((v) => v.kept) ? `<p class="video">videos: ${videos.filter((v) => v.kept).map((v) => `<a href="video/${href(v.file)}">${esc(v.file)}</a>`).join(' · ')}</p>` : '<p class="video">no video</p>'}
+${ran.map(stepBlock).join('\n')}
+</body></html>
+`;
+	fs.writeFileSync(path.join(RUN_DIR, 'index.html'), html);
+}
+
 // ---------- run ----------
 let failedSetup = false;
-for (const s of steps) {
-	const wanted = !ONLY.length || ONLY.includes(s.section) || ONLY.includes(s.name) || s.section === 'setup';
-	if (!wanted) continue;
-	CURRENT = `${s.section}/${s.name}`;
-	log(`\n${CURRENT}`);
-	if (failedSetup) {
-		log('  skipped: setup failed');
-		continue;
+try {
+	for (const s of steps) {
+		const wanted = !ONLY.length || ONLY.includes(s.section) || ONLY.includes(s.name) || s.section === 'setup';
+		if (!wanted) continue;
+		CURRENT = `${s.section}/${s.name}`;
+		log(`\n${CURRENT}`);
+		const started = Date.now();
+		ran.push({ name: CURRENT, started, ms: 0, skipped: failedSetup, shots: [], browsers: new Set() });
+		if (failedSetup) {
+			log('  skipped: setup failed');
+			continue;
+		}
+		appErrors = [];
+		try {
+			await s.fn();
+		} catch (e) {
+			// The whole message: Playwright's call log after its first line says what it waited for.
+			check(`the step ran to its end`, false, e.message);
+			if (s.section === 'setup') failedSetup = true;
+		}
+		await Promise.all([...classifying]);
+		if (appErrors.length)
+			check(
+				'atmo answered no 5xx of its own for a page or a remote call',
+				false,
+				appErrors.map((a) => `[${a.page}] ${a.what}\n${a.body}`).join('\n\n')
+			);
+		const failedHere = results.some((r) => r.step === CURRENT && !r.ok);
+		const proxyHere = proxySeen.filter((p) => p.step === CURRENT);
+		if (failedHere && proxyHere.length)
+			note(`the proxy spoiled ${proxyHere.length} request(s) in this step; a failure here may be the proxy's: ${proxyHere.map((p) => `[${p.page}] ${p.what}`).join('; ')}`);
+		await Promise.all(pending.splice(0));
+		ranNow().ms = Date.now() - started;
+		log(`  (${(ranNow().ms / 1000).toFixed(1)}s)`);
+		// Kept as it goes, so a run cut short still has its page.
+		writeIndex();
 	}
-	const started = Date.now();
-	appErrors = [];
-	try {
-		await s.fn();
-	} catch (e) {
-		// The whole message: Playwright's call log after its first line says what it waited for.
-		check(`the step ran to its end`, false, e.message);
-		if (s.section === 'setup') failedSetup = true;
-	}
-	await Promise.all([...classifying]);
-	if (appErrors.length)
-		check(
-			'atmo answered no 5xx of its own for a page or a remote call',
-			false,
-			appErrors.map((a) => `[${a.page}] ${a.what}\n${a.body}`).join('\n\n')
-		);
-	const failedHere = results.some((r) => r.step === CURRENT && !r.ok);
-	const proxyHere = proxySeen.filter((p) => p.step === CURRENT);
-	if (failedHere && proxyHere.length)
-		note(`the proxy spoiled ${proxyHere.length} request(s) in this step; a failure here may be the proxy's: ${proxyHere.map((p) => `[${p.page}] ${p.what}`).join('; ')}`);
-	await Promise.all(pending.splice(0));
-	log(`  (${((Date.now() - started) / 1000).toFixed(1)}s)`);
+} finally {
+	keep();
+	// Closing each browser is what finishes its video.
+	for (const key of Object.keys(pages)) await closePage(key);
+	await browser.close().catch(() => {});
+	writeIndex();
 }
-keep();
-await browser.close();
 const failed = results.filter((r) => !r.ok);
 log(`\n${results.length - failed.length} of ${results.length} checks passed`);
 for (const f of failed) log(`  FAIL ${f.step}: ${f.label}`);
 log(`log: ${LOG}`);
+log(`review: ${path.join(RUN_DIR, 'index.html')}`);
 process.exit(failed.length ? 1 : 0);

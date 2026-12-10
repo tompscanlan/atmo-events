@@ -1,7 +1,8 @@
 # The groups walk
 
 A scripted walk through atmo's groups pages in a real browser, against a real group host on a
-local test network, that leaves pictures and a log for review. It is not part of the app's tests and no CI runs it. `E2E-PLAN.md` says how it could
+local test network, that leaves pictures, a video per browser and one `index.html` per run for
+review. It is not part of the app's tests and no CI runs it. `E2E-PLAN.md` says how it could
 become e2e tests.
 
 - `../groups-port.walk.mjs`: the walk. Sections `setup`, `browse`, `join`, `post`, `limits`,
@@ -49,7 +50,7 @@ the 12-09 files were meant to be made; check that each line is `NAME=value` befo
 ## 3. Build and serve
 
 In the checkout: `pnpm install`, and Playwright's Chromium (`pnpm --filter web exec playwright
-install chromium`). Then, from Git Bash:
+install chromium`; it brings the ffmpeg that video needs). Then, from Git Bash:
 
 ```sh
 apps/web/e2e/walk/start-worker.sh build
@@ -68,7 +69,24 @@ apps/web/e2e/walk/run-walk.sh members            # setup, then one section
 WALK_FRESH=1 apps/web/e2e/walk/run-walk.sh       # new groups and sign-ins, earlier answers cleared
 ```
 
-`setup` always runs what it still needs. `WALK_HEADED=1` shows the browser.
+`setup` always runs what it still needs. `WALK_HEADED=1` shows the browser; `WALK_VIDEO=0`
+turns video off.
+
+## 5. What a run leaves
+
+Each run writes `evidence/runs/<time>/`:
+
+- `index.html`: open this. Every step in order with pass or fail, its checks, its pictures, and
+  links into each browser's video at the step's start.
+- `NN-<name>.png`: the named pictures; `NN-fail-*.png` and `.txt` beside each failed check (the
+  `.txt` holds the check's whole text and the page's).
+- `video/*.webm`: one per browser (visitor, alice, bob, carol), in the order they were opened.
+  They show the test accounts signing in at their PDS (the password field shows dots).
+- `walk.log`, `results.json`.
+
+Kept between runs in `evidence/`, and wiped by `WALK_FRESH=1` except the last: `state.json` (the
+run's groups and events), `browser-*.json` (each test account's signed-in browser; don't share),
+and `walk-groups.json` (every group the walk has made, so later runs can clear old answers).
 
 ## Things the walk does about its surroundings
 
