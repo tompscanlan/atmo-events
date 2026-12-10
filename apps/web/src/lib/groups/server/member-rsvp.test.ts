@@ -429,6 +429,29 @@ describe("who is going, on a members-only event's page", () => {
 		expect(most).toBeLessThanOrEqual(4);
 	});
 
+	it("reads the viewer's own answers once, and says there may be more when that read fails", async () => {
+		answer(BOB, 'going');
+		answer(CAROL, 'interested');
+		const ownReads = () =>
+			mocks.networkFetch.mock.calls.filter(([input]) => {
+				const url = decodeURIComponent(String(input));
+				return url.includes('listRecords') && url.includes(`repo=${BOB}`);
+			}).length;
+		const page = await readMembersOnlyEventPage(bob(), PINNED, 'r1');
+		expect(page?.attendees).toMatchObject({ goingCount: 1, interestedCount: 1 });
+		expect(ownReads()).toBe(1);
+		mocks.networkFetch.mockImplementation((input, init) =>
+			decodeURIComponent(String(input)).includes(`repo=${BOB}`)
+				? Promise.resolve(new Response('', { status: 502 }))
+				: calendar.fetch(input, init)
+		);
+		expect(await readMembersOnlyEventPage(bob(), PINNED, 'r1')).toMatchObject({
+			viewerStatus: null,
+			attendees: { goingCount: 0, interestedCount: 1 },
+			answersPartial: true
+		});
+	});
+
 	it("says there may be more when a member's answers or the list of writers could not be read", async () => {
 		answer(CAROL, 'going');
 		calendar.state.refuse.set('com.atproto.space.listWriters', new Response('', { status: 502 }));

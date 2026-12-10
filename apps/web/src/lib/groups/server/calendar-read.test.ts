@@ -37,7 +37,7 @@ import {
 	listMembersOnlyEvents,
 	MEMBERS_ONLY_LIST_LIMIT,
 	readMembersOnlyEvent,
-	readOwnRsvp,
+	readOwnAnswers,
 	upcoming
 } from './calendar-read';
 
@@ -47,6 +47,9 @@ const bob = () => ({ did: BOB, scope: 'atproto', handle: calendar.personHandle(B
 /** Bob's reader, at the group's host as pinned. */
 const reader = () => personAt(bob()).reader(PINNED);
 const asked = () => mocks.networkFetch.mock.calls.map(([input]) => new URL(String(input)));
+/** Bob's newest answer to `r1`. */
+const ownStatus = async () =>
+	(await readOwnAnswers(reader(), GROUP, BOB, CALENDAR)).byEvent.get('r1')?.[0]?.status ?? null;
 
 beforeEach(() => {
 	vi.resetAllMocks();
@@ -230,30 +233,30 @@ describe("a group's members-only events", () => {
 			`${BOB}/r1`,
 			rsvp(`${CALENDAR}/${GROUP}/community.lexicon.calendar.event/r1`)
 		);
-		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBe('going');
+		expect(await ownStatus()).toBe('going');
 		// The plain address under that key is the group's public event's, never this one's.
 		calendar.state.rsvps.set(
 			`${BOB}/r1`,
 			rsvp(`at://${GROUP}/community.lexicon.calendar.event/r1`)
 		);
-		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBeNull();
+		expect(await ownStatus()).toBeNull();
 		// Not a strong ref: a subject with no well-formed CID is no answer.
 		calendar.state.rsvps.set(`${BOB}/r1`, {
 			...rsvp(`${CALENDAR}/${GROUP}/community.lexicon.calendar.event/r1`),
 			subject: { uri: `${CALENDAR}/${GROUP}/community.lexicon.calendar.event/r1`, cid: 'c' }
 		});
-		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBeNull();
+		expect(await ownStatus()).toBeNull();
 		// Another event's, or another group's.
 		calendar.state.rsvps.set(
 			`${BOB}/r1`,
 			rsvp(`${CALENDAR}/${GROUP}/community.lexicon.calendar.event/r2`)
 		);
-		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBeNull();
+		expect(await ownStatus()).toBeNull();
 		calendar.state.rsvps.set(
 			`${BOB}/r1`,
 			rsvp('at://did:plc:othergroup/community.lexicon.calendar.event/r1')
 		);
-		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBeNull();
+		expect(await ownStatus()).toBeNull();
 	});
 
 	it("read a member's newest answer to the event, whatever its key, as atmo.garden writes them", async () => {
@@ -270,13 +273,13 @@ describe("a group's members-only events", () => {
 			`${BOB}/3lgardennewer`,
 			answer('interested', '2026-11-02T00:00:00.000Z')
 		);
-		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBe('interested');
+		expect(await ownStatus()).toBe('interested');
 		// The same time: the greater key.
 		calendar.state.rsvps.set(`${BOB}/3lgardenzzz`, answer('notgoing', '2026-11-02T00:00:00.000Z'));
-		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBe('notgoing');
+		expect(await ownStatus()).toBe('notgoing');
 		// A status this site does not know is passed over.
 		calendar.state.rsvps.set(`${BOB}/3lgardennewest`, answer('maybe', '2026-11-03T00:00:00.000Z'));
-		expect(await readOwnRsvp(reader(), GROUP, BOB, 'r1', CALENDAR)).toBe('notgoing');
+		expect(await ownStatus()).toBe('notgoing');
 	});
 
 	it("skip all in the shared calendar that is not a valid event of the group's", async () => {

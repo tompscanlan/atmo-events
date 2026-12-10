@@ -328,22 +328,6 @@ export async function readOwnAnswers(
 	return { byEvent, cutOff, keys: new Set(records.map((record) => record.rkey)) };
 }
 
-/** The member's own answer to the event: their newest valid one. Null when
- *  there is none, or it could not be read. */
-export async function readOwnRsvp(
-	reader: SpaceReader,
-	groupDid: string,
-	memberDid: string,
-	rkey: string,
-	space: string
-): Promise<RsvpStatus | null> {
-	const answers = await readOwnAnswers(reader, groupDid, memberDid, space).catch((e) => {
-		if (!isKeptOut(e)) console.info(`[groups] an RSVP unread: ${errorKind(e)}`);
-		return null;
-	});
-	return answers?.byEvent.get(rkey)?.[0]?.status ?? null;
-}
-
 /** The most members whose answers an event's page reads. */
 export const ANSWERING_LIMIT = 100;
 
@@ -363,7 +347,8 @@ export const ANSWERS_AT_ONCE = 8;
 
 /** Who answered the event, for a member reading its page: each writer in the calendar, as its
  *  authority tracks them, read for their own answers there with the reader's own access, as a
- *  private event's page reads its guests'. The group itself writes events, never answers. A few at
+ *  private event's page reads its guests'. The group itself writes events, never answers, and
+ *  `except` (the reader, whose own answers the page reads anyway) is left to the caller. A few at
  *  a time, and only for `waitMs` in all, so one member's slow server holds no one's page up: what
  *  is not read by then is left out. Never throws: what could not be read makes it `partial`. */
 export async function readEventAnswers(
@@ -371,7 +356,7 @@ export async function readEventAnswers(
 	groupDid: string,
 	rkey: string,
 	space: string,
-	{ waitMs = ANSWERS_WAIT_MS, atOnce = ANSWERS_AT_ONCE } = {}
+	{ waitMs = ANSWERS_WAIT_MS, atOnce = ANSWERS_AT_ONCE, except = '' } = {}
 ): Promise<EventAnswers> {
 	const byMember = new Map<string, RsvpStatus>();
 	let partial = false;
@@ -380,7 +365,7 @@ export async function readEventAnswers(
 		let writers: string[];
 		try {
 			writers = (await reader.writers(space))
-				.filter((writer) => !writer.empty && writer.did !== groupDid)
+				.filter((writer) => !writer.empty && writer.did !== groupDid && writer.did !== except)
 				.map((writer) => writer.did);
 		} catch (e) {
 			console.info(`[groups] a calendar's writers unread: ${errorKind(e)}`);
