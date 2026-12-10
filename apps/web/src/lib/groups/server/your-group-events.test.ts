@@ -17,6 +17,8 @@ let calendar: ReturnType<typeof fakeCalendar>;
 const SLOW = 'did:plc:slowgroup';
 /** Whether a member's PDS answers a list of a repo with nothing there as "not found". */
 let emptyIsNotFound = false;
+/** Awaited before each request is answered. */
+let beforeAnswer: (input: RequestInfo | URL) => Promise<void> = async () => {};
 
 vi.mock('#lib/atproto/network.js', () => ({
 	atprotoNetwork: () => ({
@@ -26,6 +28,7 @@ vi.mock('#lib/atproto/network.js', () => ({
 				String(init?.body ?? '').includes(SLOW)
 			)
 				return new Promise<Response>(() => {});
+			await beforeAnswer(input);
 			const answer = await calendar.fetch(input, init);
 			if (emptyIsNotFound && String(input).includes('listRecords')) {
 				const { records } = (await answer.clone().json()) as { records: unknown[] };
@@ -82,6 +85,7 @@ const read = async (spaces = [CALENDAR], deadline = Infinity, keepGoing?: () => 
 beforeEach(() => {
 	publicName = 'Knitters';
 	emptyIsNotFound = false;
+	beforeAnswer = async () => {};
 	forgetGroups();
 	Object.assign(env, { OAUTH_STATES: memoryKV(), GROUP_HOST_URL: 'https://host.example' });
 	calendar = fakeCalendar();
@@ -201,5 +205,29 @@ describe("a member's own members-only events, for Your events", () => {
 			'Members supper'
 		]);
 		expect(keepGoing).toHaveBeenCalledOnce();
+	});
+
+	it('reads a few events at a time, and starts none once the deadline has passed', async () => {
+		for (let i = 0; i < 24; i++) {
+			calendar.state.events.set(`3lmany${i}`, event(`Many ${i}`));
+			answer(`3lmany${i}`, 'going');
+		}
+		let inFlight = 0;
+		let most = 0;
+		let started = 0;
+		beforeAnswer = async (input) => {
+			const url = decodeURIComponent(String(input));
+			if (!url.includes('getRecord') || !url.includes('calendar.event')) return;
+			started++;
+			most = Math.max(most, ++inFlight);
+			await new Promise((resolve) => setTimeout(resolve, 30));
+			inFlight--;
+		};
+		const keepGoing = vi.fn();
+		await read([CALENDAR], Date.now() + 100, keepGoing);
+		// What was running at the deadline finishes, and nothing more is started.
+		await keepGoing.mock.calls[0]?.[0];
+		expect(most).toBe(4);
+		expect(started).toBeLessThan(26);
 	});
 });
