@@ -64,6 +64,15 @@ const S = fs.existsSync(STATE_FILE) ? JSON.parse(fs.readFileSync(STATE_FILE, 'ut
 const keep = () => fs.writeFileSync(STATE_FILE, JSON.stringify(S, null, '\t'));
 S.run ??= Date.now().toString(36);
 const RUN = S.run;
+/** Every group the walk has made, kept across WALK_FRESH: their calendars may hold the test
+ *  accounts' answers from earlier runs. */
+const GROUPS_FILE = path.join(EVIDENCE, 'walk-groups.json');
+const madeGroups = fs.existsSync(GROUPS_FILE) ? JSON.parse(fs.readFileSync(GROUPS_FILE, 'utf8')) : [];
+function remember(g) {
+	if (!g?.did || madeGroups.some((x) => x.did === g.did)) return;
+	madeGroups.push({ did: g.did, handle: g.handle, run: RUN });
+	fs.writeFileSync(GROUPS_FILE, JSON.stringify(madeGroups, null, '\t'));
+}
 
 // ---------- this run's own folder: its log, pictures and record, apart from every other run ----------
 const STARTED = new Date();
@@ -509,10 +518,15 @@ step('setup', 'the-network-answers', async () => {
 	keep();
 });
 
+// Starting over: the old groups are forgotten, so their answers go now, before anything is read.
+if (FRESH) step('setup', 'clear-earlier-answers', () => clearEarlierAnswersStep());
+
 step('setup', 'alice-makes-two-groups-at-the-host', async () => {
 	if (!S.g1) S.g1 = await createGroup(ALICE, `hill${RUN}`, `Hill walkers ${RUN}`, 'approval');
 	if (!S.g2) S.g2 = await createGroup(ALICE, `dale${RUN}`, `Dale riders ${RUN}`, 'open');
 	keep();
+	remember(S.g1);
+	remember(S.g2);
 	check('a group that takes members by request', Boolean(S.g1.did), `${S.g1.handle} ${S.g1.did}`);
 	check('a group open to all', Boolean(S.g2.did), `${S.g2.handle} ${S.g2.did}`);
 	const cron = await runCron();
@@ -938,7 +952,7 @@ step('limits', 'sign-out-and-in-again', async () => {
 // ====================================================================================
 // members-only events, in the group's calendar `self`, shared with atmo.garden
 // ====================================================================================
-const { createSpaceRepo, spaceUri, spaceRecordUri } = await import('@atmo-dev/groups/space');
+const { createSpaceRepo, parseSpaceUri, spaceUri, spaceRecordUri } = await import('@atmo-dev/groups/space');
 const CALENDAR = 'community.lexicon.calendar.collection';
 const RSVP = 'community.lexicon.calendar.rsvp';
 const EVENT_WRITE = `space:${CALENDAR}?collection=${EVENTS}`;
@@ -1010,6 +1024,112 @@ async function typeEvent(page, name) {
 }
 const choice = (page, name) =>
 	page.getByRole('radio', { name }).or(page.getByRole('button', { name, exact: true })).first();
+
+// ---------- answers left by earlier runs ----------
+// The test accounts are the same every run, and their answers to earlier runs' members-only events
+// stay. Your events shows six upcoming events, so old answers push this run's event off it. Before
+// the members section (and at the start with WALK_FRESH), alice's and bob's RSVPs in the calendars
+// of groups the walk made, and any public RSVP of theirs to such a group's event, are deleted.
+// Nothing else is touched: only these test accounts' own records, on this local network.
+const HOST_NAME = new URL(HOST).hostname;
+const WALK_HANDLE = new RegExp(`^(hill|dale)[a-z0-9]+\\.${HOST_NAME.replace(/\./g, '\\.')}$`);
+const walkGroupChecks = new Map();
+/** Whether `did` is a group the walk made: remembered, or a group at this host under a handle only
+ *  the walk gives (hill… or dale…), by its PLC document on this network. */
+function isWalkGroup(did) {
+	if (madeGroups.some((g) => g.did === did) || did === S.g1?.did || did === S.g2?.did) return Promise.resolve(true);
+	if (!/^did:plc:[a-z2-7]{24}$/.test(did)) return Promise.resolve(false);
+	if (!walkGroupChecks.has(did))
+		walkGroupChecks.set(
+			did,
+			getJson(`${PLC}/${did}`)
+				.then((r) => {
+					if (r.status !== 200) return false;
+					const pds = r.body.service?.find((x) => x.id === '#atproto_pds')?.serviceEndpoint;
+					const handle = r.body.alsoKnownAs?.find((a) => a.startsWith('at://'))?.slice(5) ?? '';
+					return Boolean(pds) && new URL(pds).origin === HOST && WALK_HANDLE.test(handle);
+				})
+				.catch(() => false)
+		);
+	return walkGroupChecks.get(did);
+}
+/** The calendar spaces `who`'s own server lists for them (those they have written in). */
+async function listedCalendars(who, jwt) {
+	const found = [];
+	let cursor;
+	for (let i = 0; i < 10; i++) {
+		const q = new URLSearchParams({ spaceType: CALENDAR, limit: '100', ...(cursor ? { cursor } : {}) });
+		const r = await getJson(`${PDS}/xrpc/com.atproto.space.listSpaces?${q}`, { headers: { authorization: `Bearer ${jwt}` } });
+		if (r.status !== 200) {
+			note(`${who.name}'s server listed no spaces (${r.status}); clearing only the groups the walk remembers`);
+			break;
+		}
+		const spaces = Array.isArray(r.body.spaces) ? r.body.spaces : [];
+		for (const e of spaces) if (typeof e?.space === 'string') found.push(e.space);
+		cursor = r.body.cursor;
+		if (!cursor || !spaces.length) break;
+	}
+	return found;
+}
+/** Deletes `who`'s answers in walk groups' calendars, and their public RSVPs to walk groups' events. */
+async function clearEarlierAnswers(who) {
+	const jwt = await pdsSession(who);
+	const repo = await ownSpaces(who);
+	const groupDids = new Set([...madeGroups.map((g) => g.did), S.g1?.did, S.g2?.did].filter(Boolean));
+	for (const uri of await listedCalendars(who, jwt)) {
+		// Either address form a server may list it in, as atmo reads them.
+		const space = parseSpaceUri(uri.replace(/^at:\/\/([^/]+)\/space\//, 'at:space/$1/'));
+		if (space?.type === CALENDAR && space.key === 'self' && (await isWalkGroup(space.authority))) groupDids.add(space.authority);
+	}
+	let deleted = 0;
+	const left = [];
+	for (const did of groupDids) {
+		const space = calendarOf({ did });
+		const listed = await repo.list(space, RSVP, { max: 1000 }).catch((e) => {
+			left.push(`${did}: unlisted (${String(e).slice(0, 200)})`);
+			return { records: [] };
+		});
+		for (const r of listed.records) {
+			await repo.delete(space, RSVP, keyOf(r.uri)).then(
+				() => deleted++,
+				(e) => left.push(`${r.uri}: ${String(e).slice(0, 200)}`)
+			);
+		}
+		if (listed.cutOff) left.push(`${did}: more than 1000 answers`);
+	}
+	// Public RSVPs in their own repo, to an event of a walk group.
+	let cursor;
+	for (let i = 0; i < 10; i++) {
+		const q = new URLSearchParams({ repo: who.did, collection: RSVP, limit: '100', ...(cursor ? { cursor } : {}) });
+		const page = await getJson(`${PDS}/xrpc/com.atproto.repo.listRecords?${q}`);
+		const records = page.status === 200 && Array.isArray(page.body.records) ? page.body.records : [];
+		for (const r of records) {
+			const authority = /^at:\/\/([^/]+)\//.exec(r.value?.subject?.uri ?? '')?.[1];
+			if (!authority || !(groupDids.has(authority) || (await isWalkGroup(authority)))) continue;
+			const gone = await getJson(`${PDS}/xrpc/com.atproto.repo.deleteRecord`, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json', authorization: `Bearer ${jwt}` },
+				body: JSON.stringify({ repo: who.did, collection: RSVP, rkey: keyOf(r.uri) })
+			});
+			if (gone.status === 200) deleted++;
+			else left.push(`${r.uri}: ${gone.status} ${gone.text.slice(0, 200)}`);
+		}
+		cursor = page.body?.cursor;
+		if (!cursor || !records.length) break;
+	}
+	return { deleted, left, groups: groupDids.size };
+}
+let clearedThisRun = false;
+async function clearEarlierAnswersStep() {
+	if (clearedThisRun) return note('cleared already in this run');
+	for (const who of [ALICE, BOB]) {
+		const { deleted, left, groups } = await clearEarlierAnswers(who);
+		check(`${who.name}'s answers from earlier runs are gone`, left.length === 0, `${deleted} deleted, across ${groups} walk groups; ${left.length} not:\n${left.join('\n')}`);
+	}
+	clearedThisRun = true;
+}
+
+step('members', 'clear-earlier-answers', () => clearEarlierAnswersStep());
 
 step('members', 'a-member-and-an-outsider', async () => {
 	const bob = await personFor(BOB);
@@ -1207,7 +1327,9 @@ step('members', 'your-events-lists-it', async () => {
 		if (!ok) await sleep(2000);
 	}
 	await shot(page, 'mo-your-events-bob');
-	check('bob\'s Your events lists the members-only event he answered', ok, says);
+	// What the section held, so a miss shows whether it was full of other events.
+	const cards = await page.getByTestId('your-members-only-event').allInnerTexts().catch(() => []);
+	check('bob\'s Your events lists the members-only event he answered', ok, `${cards.length} members-only card(s): ${cards.map((c) => c.replace(/\s+/g, ' ')).join(' | ')}\n\n${says}`);
 });
 
 step('members', 'outsiders-see-nothing', async () => {

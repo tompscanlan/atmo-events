@@ -65,7 +65,7 @@ proxy, and the dev server could not be walked that way (12-08).
 ```sh
 apps/web/e2e/walk/run-walk.sh                    # every section
 apps/web/e2e/walk/run-walk.sh members            # setup, then one section
-WALK_FRESH=1 apps/web/e2e/walk/run-walk.sh       # new groups and sign-ins
+WALK_FRESH=1 apps/web/e2e/walk/run-walk.sh       # new groups and sign-ins, earlier answers cleared
 ```
 
 `setup` always runs what it still needs. `WALK_HEADED=1` shows the browser.
@@ -77,3 +77,8 @@ WALK_FRESH=1 apps/web/e2e/walk/run-walk.sh       # new groups and sign-ins
   import), the walk reloads it, up to 3 times, and logs each reload as `[proxy]`. A 5xx from atmo
   itself for a page or a remote call is never reloaded away: it fails the step. Clicks are not
   retried; a step that fails after proxy trouble says so in a note.
+- **Leftover answers.** The test accounts are the same every run. Before `members` (and at the
+  start with `WALK_FRESH=1`) the walk deletes alice's and bob's RSVPs from the calendars of groups
+  the walk made (remembered in `evidence/walk-groups.json`, or found by their `hill…`/`dale…`
+  handle at this group host), and their public RSVPs to those groups' events, so Your events
+  (which shows six) isn't filled by old runs. It touches nothing else.
