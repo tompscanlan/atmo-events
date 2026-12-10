@@ -84,10 +84,48 @@ const log = (...a) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
 let CURRENT = null;
+/** Pictures are numbered in the order they are taken, across the run. */
+let shots = 0;
+const nextShot = () => String(++shots).padStart(2, '0');
+const slugOf = (s) => String(s ?? 'walk').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').slice(0, 80);
+/** The page a step last opened or went to: where a failed check's picture is taken. */
+let lastPage = null;
+/** A failed check's picture and page text, still being saved; the step waits for them. */
+const pending = [];
+/** How much of a check's text the log shows; a failed check keeps the whole of it in a file. */
+const SHOWN_OK = 300;
+const SHOWN_FAILED = 600;
 function check(label, ok, detail) {
-	results.push({ step: CURRENT, label, ok: Boolean(ok) });
-	log(`  ${ok ? 'ok  ' : 'FAIL'} ${label}${detail !== undefined ? `  [${String(detail).slice(0, 300)}]` : ''}`);
+	const full = detail === undefined ? '' : mask(detail);
+	const r = { step: CURRENT, label, ok: Boolean(ok), detail: full };
+	results.push(r);
+	let more = '';
+	if (!ok) {
+		const base = `${nextShot()}-fail-${slugOf(CURRENT)}`;
+		r.text = `${base}.txt`;
+		r.shot = `${base}.png`;
+		// The check's own text now, so a crash later can't lose it; the page's picture and text next.
+		fs.writeFileSync(
+			path.join(RUN_DIR, r.text),
+			[`step: ${r.step}`, `check: ${label}`, '', "--- the check's text ---", full || '(none)', ''].join('\n')
+		);
+		pending.push(savePageOfFailure(r, lastPage));
+		more = full.length > SHOWN_FAILED ? ` … (the whole text: ${r.text})` : '';
+	}
+	const shown = ok ? SHOWN_OK : SHOWN_FAILED;
+	log(`  ${ok ? 'ok  ' : 'FAIL'} ${label}${full ? `  [${full.slice(0, shown)}${more}]` : ''}`);
 	return Boolean(ok);
+}
+/** Beside a failed check's text: where the page was, all it said, and its picture. */
+async function savePageOfFailure(r, page) {
+	if (!page || page.isClosed()) {
+		r.shot = null;
+		return;
+	}
+	const at = page.url();
+	await page.screenshot({ path: path.join(RUN_DIR, r.shot), fullPage: true }).catch(() => (r.shot = null));
+	const says = await page.locator('body').innerText({ timeout: 5_000 }).catch((e) => `(unread: ${e.message.split('\n')[0]})`);
+	fs.appendFileSync(path.join(RUN_DIR, r.text), mask(['--- the page ---', at, '', says, ''].join('\n')));
 }
 const note = (...a) => log(`       note: ${a.join(' ')}`);
 const steps = [];
@@ -209,7 +247,7 @@ const browser = await chromium.launch({ headless: process.env.WALK_HEADED !== '1
 const pages = {};
 const storageFile = (key) => path.join(EVIDENCE, `browser-${key}.json`);
 async function pageFor(key, { fresh = false } = {}) {
-	if (pages[key] && !fresh) return pages[key];
+	if (pages[key] && !fresh) return (lastPage = pages[key]);
 	if (pages[key]) await pages[key].context().close().catch(() => {});
 	const file = storageFile(key);
 	const context = await browser.newContext({
@@ -228,6 +266,7 @@ async function pageFor(key, { fresh = false } = {}) {
 			log(`       [${key}] ${r.status()} ${r.request().method()} ${r.url().split('?')[0]}`);
 	});
 	pages[key] = page;
+	lastPage = page;
 	return page;
 }
 const saveBrowser = (key) => pages[key]?.context().storageState({ path: storageFile(key) });
@@ -240,9 +279,8 @@ const hydrated = (page) =>
 		: sleep(400);
 const text = async (page, sel = 'body') =>
 	(await page.locator(sel).first().innerText({ timeout: 15_000 }).catch(() => '')).replace(/\s+/g, ' ');
-let shots = 0;
 async function shot(page, slug) {
-	const file = path.join(RUN_DIR, `${String(++shots).padStart(2, '0')}-${slug}.png`);
+	const file = path.join(RUN_DIR, `${nextShot()}-${slug}.png`);
 	await page.screenshot({ path: file, fullPage: true }).catch(() => {});
 	return file;
 }
@@ -257,6 +295,7 @@ async function describe(page, label) {
 	log(`       ${label}: says: ${(await text(page, 'main')).slice(0, 900) || (await text(page)).slice(0, 900)}`);
 }
 const goto = async (page, url) => {
+	lastPage = page;
 	const res = await page.goto(url, { waitUntil: 'networkidle', timeout: 90_000 }).catch((e) => {
 		log(`       goto ${url}: ${e.message.split('\n')[0]}`);
 		return null;
@@ -425,11 +464,11 @@ step('browse', 'the-groups-page-signed-out', async () => {
 	await shot(page, 'groups-at-the-host');
 	// By its name once atmo has read the group's page for someone, by its address until then.
 	const listed = (g) => hostSays.includes(g.name) || hostSays.includes(g.handle);
-	check("the host's own list has both", listed(S.g1) && listed(S.g2), hostSays.slice(180, 500));
+	check("the host's own list has both", listed(S.g1) && listed(S.g2), hostSays);
 	note(`listed by name: ${[S.g1, S.g2].filter((g) => hostSays.includes(g.name)).map((g) => g.name).join(', ') || 'neither'}`);
 	await goto(page, `${ATMO}/groups?${new URLSearchParams({ q: S.g1.handle })}`);
 	const found = await text(page, 'main');
-	check('searching for its address finds the group', found.includes(S.g1.name), found.slice(0, 200));
+	check('searching for its address finds the group', found.includes(S.g1.name), found);
 });
 
 step('browse', 'a-group-page-signed-out', async () => {
@@ -481,7 +520,7 @@ step('join', 'bob-asks-with-a-message-and-cancels', async () => {
 	await ask.click();
 	const sent = await page.getByText(/request sent/i).first().waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
 	await shot(page, 'bob-request-sent');
-	check('the page says the request was sent', sent, (await text(page, 'main')).slice(0, 300));
+	check('the page says the request was sent', sent, (await text(page, 'main')));
 	const admin = await adminFor(S.g1);
 	const waiting = await admin.listJoinRequests();
 	check("the host's queue holds his request, with his message", waiting.items.some((r) => r.member === BOB.did && r.message === 'I walk on Sundays'), JSON.stringify(waiting.items.map((r) => [r.member, r.message])));
@@ -494,7 +533,7 @@ step('join', 'bob-asks-with-a-message-and-cancels', async () => {
 	await page.getByRole('button', { name: /^cancel request$/i }).click();
 	const again = await page.getByRole('button', { name: /^ask to join$/i }).waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
 	await shot(page, 'bob-request-cancelled');
-	check('after "Cancel request" the page offers "Ask to join" again', again, (await text(page, 'main')).slice(0, 300));
+	check('after "Cancel request" the page offers "Ask to join" again', again, (await text(page, 'main')));
 	const after = await admin.listJoinRequests();
 	check("the host's queue no longer holds it", !after.items.some((r) => r.member === BOB.did), JSON.stringify(after.items.map((r) => r.member)));
 });
@@ -510,14 +549,14 @@ step('join', 'bob-asks-again-and-is-let-in', async () => {
 	await goto(page, groupUrl(S.g1));
 	const says = await text(page, 'main');
 	await shot(page, 'bob-let-in');
-	check('his next visit says he is a member', /let you in|you're a member/i.test(says), says.slice(0, 300));
+	check('his next visit says he is a member', /let you in|you're a member/i.test(says), says);
 	check('"Your membership" is offered', await page.getByRole('button', { name: /^your membership/i }).isVisible().catch(() => false));
 	const confirmed = await (await personFor(BOB)).listConfirmedGroups({ max: 50 }).catch((e) => ({ error: String(e) }));
 	note(`his own account's confirmations: ${JSON.stringify(confirmed).slice(0, 400)}`);
 	await goto(page, `${ATMO}/groups`);
 	const list = await text(page, 'main');
 	await shot(page, 'bob-your-groups');
-	check('his groups page lists the group under his own', /your groups/i.test(list) && list.includes(S.g1.name), list.slice(0, 400));
+	check('his groups page lists the group under his own', /your groups/i.test(list) && list.includes(S.g1.name), list);
 });
 
 step('join', 'bob-leaves', async () => {
@@ -531,7 +570,7 @@ step('join', 'bob-leaves', async () => {
 	await dialog.getByRole('button', { name: /^leave group$/i }).click();
 	const left = await page.getByText(/you left the group/i).first().waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
 	await shot(page, 'bob-left');
-	check('the page says he left', left, (await text(page, 'main')).slice(0, 300));
+	check('the page says he left', left, (await text(page, 'main')));
 	const member = await (await personFor(BOB)).isMember(S.g1.did).catch((e) => `error ${e}`);
 	check('the host no longer has him as a member', member === false, member);
 	// The page a moment later, and after a reload: what it offers someone who just left.
@@ -539,18 +578,18 @@ step('join', 'bob-leaves', async () => {
 	note(`a moment later the page says: ${(await text(page, 'main')).slice(0, 260)}`);
 	await goto(page, groupUrl(S.g1));
 	const after = await text(page, 'main');
-	check('after a reload the page offers "Ask to join", and no membership menu', /ask to join/i.test(after) && !/your membership/i.test(after), after.slice(0, 260));
+	check('after a reload the page offers "Ask to join", and no membership menu', /ask to join/i.test(after) && !/your membership/i.test(after), after);
 });
 
 step('join', 'bob-joins-the-open-group', async () => {
 	const page = await signInToAtmo(BOB);
 	await goto(page, groupUrl(S.g2));
 	const join = page.getByRole('button', { name: /^join$/i });
-	check('an open group offers "Join"', await join.isVisible().catch(() => false), (await text(page, 'main')).slice(0, 300));
+	check('an open group offers "Join"', await join.isVisible().catch(() => false), (await text(page, 'main')));
 	await join.click();
 	const inNow = await page.getByText(/you're a member of this group now/i).first().waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
 	await shot(page, 'bob-joined-open');
-	check('the page says he is a member now', inNow, (await text(page, 'main')).slice(0, 300));
+	check('the page says he is a member now', inNow, (await text(page, 'main')));
 	const member = await (await personFor(BOB)).isMember(S.g2.did).catch((e) => `error ${e}`);
 	check('the host has him as a member', member === true, member);
 });
@@ -574,7 +613,7 @@ step('post', 'alice-signs-in-and-sees-the-offer', async () => {
 	const says = await text(page, 'main');
 	await shot(page, 'alice-group-before-approval');
 	await describe(page, 'alice at her group');
-	check('the page says she is a member', /you're a member/i.test(says), says.slice(0, 200));
+	check('the page says she is a member', /you're a member/i.test(says), says);
 	check('it offers "Approve posting" at the foot', await page.getByRole('button', { name: /^approve posting$/i }).isVisible().catch(() => false));
 });
 
@@ -636,11 +675,11 @@ step('post', 'the-event-shows-for-everyone', async () => {
 		await sleep(1500);
 	}
 	await shot(visitor, 'group-page-with-event');
-	check("a visitor sees the event on the group's page", says.includes(S.eventName), says.slice(0, 300));
+	check("a visitor sees the event on the group's page", says.includes(S.eventName), says);
 	const status = await goto(visitor, `${ATMO}/p/${S.g1.did}/e/${S.eventRkey}`);
 	const event = await text(visitor, 'main');
 	await shot(visitor, 'event-page-visitor');
-	check('the event has its own page, hosted by the group', status === 200 && event.includes(S.eventName) && event.includes(S.g1.name), `${status} ${event.slice(0, 250)}`);
+	check('the event has its own page, hosted by the group', status === 200 && event.includes(S.eventName) && event.includes(S.g1.name), `${status} ${event}`);
 	const page = await signInToAtmo(ALICE);
 	await goto(page, groupUrl(S.g1));
 	await shot(page, 'alice-group-linked');
@@ -671,7 +710,7 @@ step('post', 'alice-edits-the-event', async () => {
 		30
 	);
 	const now = Array.isArray(records) ? records.find((x) => x.uri.endsWith(`/${S.eventRkey}`)) : null;
-	check("the group's record at the host carries the new name", now?.value?.name === S.eventRenamed, now?.value?.name ?? JSON.stringify(records).slice(0, 200));
+	check("the group's record at the host carries the new name", now?.value?.name === S.eventRenamed, now?.value?.name ?? JSON.stringify(records));
 	await settle(page);
 	note(`after saving she is at ${page.url().split('?')[0]}`);
 	const visitor = await pageFor('visitor');
@@ -683,7 +722,7 @@ step('post', 'alice-edits-the-event', async () => {
 		if (says.includes(S.eventRenamed)) break;
 		await sleep(1500);
 	}
-	check('a visitor sees the new name', says.includes(S.eventRenamed), says.slice(0, 300));
+	check('a visitor sees the new name', says.includes(S.eventRenamed), says);
 });
 
 step('post', 'alice-deletes-the-event', async () => {
@@ -703,7 +742,7 @@ step('post', 'alice-deletes-the-event', async () => {
 		(r) => Array.isArray(r) && !r.some((x) => x.uri.endsWith(`/${S.eventRkey}`)),
 		30
 	);
-	check("the record is gone from the group's repo at the host", Array.isArray(records) && !records.some((x) => x.uri.endsWith(`/${S.eventRkey}`)), JSON.stringify(records).slice(0, 200));
+	check("the record is gone from the group's repo at the host", Array.isArray(records) && !records.some((x) => x.uri.endsWith(`/${S.eventRkey}`)), JSON.stringify(records));
 	await settle(page);
 	note(`after deleting she is at ${page.url().split('?')[0]}`);
 	const visitor = await pageFor('visitor');
@@ -716,7 +755,7 @@ step('post', 'alice-deletes-the-event', async () => {
 		await sleep(1500);
 	}
 	await shot(visitor, 'group-page-after-delete');
-	check("it is gone from the group's page", !says.includes(S.eventRenamed ?? S.eventName), says.slice(0, 300));
+	check("it is gone from the group's page", !says.includes(S.eventRenamed ?? S.eventName), says);
 });
 
 step('post', 'alice-removes-her-approval', async () => {
@@ -738,7 +777,7 @@ step('post', 'alice-removes-her-approval', async () => {
 	check('she lands on the groups page', new URL(page.url()).pathname === '/groups', page.url().split('?')[0]);
 	await goto(page, groupUrl(S.g1));
 	const says = await text(page, 'main');
-	check('the group page offers "Approve posting" again, and no posting tools', (await page.getByRole('button', { name: /^approve posting$/i }).isVisible().catch(() => false)) && !/posting tools/i.test(says), says.slice(-300));
+	check('the group page offers "Approve posting" again, and no posting tools', (await page.getByRole('button', { name: /^approve posting$/i }).isVisible().catch(() => false)) && !/posting tools/i.test(says), says);
 	const gone = await goto(page, `${groupUrl(S.g1)}/events/new`);
 	note(`the new-event address now answers ${gone} at ${page.url().split('?')[0]}: ${(await text(page, 'main')).slice(0, 200)}`);
 	check('the new-event address no longer shows an editor', !(await page.locator('main [contenteditable=true]').first().isVisible().catch(() => false)));
@@ -751,7 +790,7 @@ step('limits', 'a-plain-member-approves-and-is-told-their-role-does-not-post', a
 	const page = await signInToAtmo(BOB);
 	await goto(page, groupUrl(S.g2));
 	const offer = page.getByRole('button', { name: /^approve posting$/i });
-	check('a member is offered "Approve posting"', await offer.isVisible().catch(() => false), (await text(page, 'main')).slice(-300));
+	check('a member is offered "Approve posting"', await offer.isVisible().catch(() => false), (await text(page, 'main')));
 	await offer.click();
 	await page.waitForURL((u) => u.origin !== ATMO, { timeout: 30_000 });
 	const seen = await through(page, BOB, (u) => u.origin === ATMO);
@@ -762,7 +801,7 @@ step('limits', 'a-plain-member-approves-and-is-told-their-role-does-not-post', a
 	const says = await text(page, 'main');
 	await shot(page, 'bob-cannot-post');
 	note(`he comes back to ${page.url().split('?')[0]}${new URL(page.url()).search}`);
-	check("the page says his role doesn't include posting events", /role/i.test(says) && /post/i.test(says), says.slice(0, 500));
+	check("the page says his role doesn't include posting events", /role/i.test(says) && /post/i.test(says), says);
 	check('no posting tools, and no editor', !/posting tools/i.test(says) && !(await page.locator('main [contenteditable=true]').first().isVisible().catch(() => false)));
 	await goto(page, `${ATMO}/groups`);
 	note(`his groups page: ${(await text(page, 'main')).slice(0, 500)}`);
@@ -772,7 +811,7 @@ step('limits', 'someone-who-is-no-member-cannot-approve', async () => {
 	const page = await signInToAtmo(CAROL, { fresh: FRESH });
 	await goto(page, groupUrl(S.g1));
 	const says = await text(page, 'main');
-	check('the group page offers her no posting', !/approve posting/i.test(says), says.slice(-200));
+	check('the group page offers her no posting', !/approve posting/i.test(says), says);
 	await goto(page, `${ATMO}/groups`);
 	const fold = page.getByText(/^post events for a group that isn.t listed here\?$/i);
 	if (!(await page.locator('#group-link').isVisible().catch(() => false))) await fold.click().catch(() => {});
@@ -801,7 +840,7 @@ step('limits', 'a-return-with-no-start-in-this-browser-changes-nothing', async (
 	await goto(page, `${ATMO}/oauth/group/callback?state=made-up&code=made-up&iss=${encodeURIComponent(HOST)}`);
 	const says = await text(page, 'main');
 	await shot(page, 'alice-callback-without-start');
-	check('the groups page says it took too long or came back to another browser', /took too long|different browser/i.test(says), `${page.url().split('?')[0]}${new URL(page.url()).search} ${says.slice(0, 300)}`);
+	check('the groups page says it took too long or came back to another browser', /took too long|different browser/i.test(says), `${page.url().split('?')[0]}${new URL(page.url()).search} ${says}`);
 });
 
 step('limits', 'sign-out-and-in-again', async () => {
@@ -935,7 +974,7 @@ step('members', 'alice-turns-members-only-events-on', async () => {
 	await page.getByRole('dialog', { name: /^posting tools for /i }).waitFor({ timeout: 10_000 });
 	const now = await text(page, '[role=dialog]');
 	await shot(page, 'mo-posting-tools-after');
-	check('posting tools now say members-only events are on', /on\. choose "members only"/i.test(now), now.slice(0, 400));
+	check('posting tools now say members-only events are on', /on\. choose "members only"/i.test(now), now);
 	await page.keyboard.press('Escape');
 });
 
@@ -948,7 +987,7 @@ step('members', 'the-calendar-policy', async () => {
 	const policy = got?.value ? G.parsePublishedPolicy(got.value) : got;
 	log(`       the calendar's published policy: ${JSON.stringify(got?.value ?? got)}`);
 	const grant = (role) => policy?.grants?.find((g) => g.role === role);
-	check('the calendar `self` is there, for members alone', policy?.publicRead === false, JSON.stringify(policy).slice(0, 300));
+	check('the calendar `self` is there, for members alone', policy?.publicRead === false, JSON.stringify(policy));
 	check('members read and write there', grant('member')?.read === true && grant('member')?.write === true);
 	check('admins read, write, and post events as the group', grant('admin')?.read && grant('admin')?.write && grant('admin')?.permissions?.includes(EVENT_WRITE), JSON.stringify(grant('admin')));
 });
@@ -971,7 +1010,7 @@ step('members', 'alice-posts-a-members-only-event', async () => {
 		30
 	);
 	const made = Array.isArray(records) ? records.find((x) => x.value?.name === S.moName) : null;
-	check("the event is in the group's calendar, written by the group", made?.repo === S.g2.did, made ? `${made.uri}` : JSON.stringify(records).slice(0, 300));
+	check("the event is in the group's calendar, written by the group", made?.repo === S.g2.did, made ? `${made.uri}` : JSON.stringify(records));
 	if (made) {
 		S.moRkey = made.rkey ?? keyOf(made.uri);
 		S.moUri = made.uri;
@@ -986,7 +1025,7 @@ step('members', 'alice-posts-a-members-only-event', async () => {
 	const says = await text(page, 'main');
 	await shot(page, 'mo-group-page-alice');
 	const item = page.getByTestId('members-only-event').filter({ hasText: S.moName });
-	check('the group page lists it for her, marked "Members only"', (await item.isVisible().catch(() => false)) && /members only/i.test(await item.innerText().catch(() => '')), says.slice(0, 400));
+	check('the group page lists it for her, marked "Members only"', (await item.isVisible().catch(() => false)) && /members only/i.test(await item.innerText().catch(() => '')), says);
 });
 
 step('members', 'bob-rsvps-and-changes-his-answer', async () => {
@@ -995,7 +1034,7 @@ step('members', 'bob-rsvps-and-changes-his-answer', async () => {
 	await goto(page, groupUrl(S.g2));
 	await allowIfAsked(page, BOB, groupUrl(S.g2));
 	const listed = page.getByTestId('members-only-event').filter({ hasText: S.moName });
-	check("bob sees it on the group's page", await listed.isVisible().catch(() => false), (await text(page, 'main')).slice(0, 400));
+	check("bob sees it on the group's page", await listed.isVisible().catch(() => false), (await text(page, 'main')));
 	await goto(page, url);
 	await allowIfAsked(page, BOB, url);
 	await describe(page, 'bob at the event');
@@ -1015,15 +1054,15 @@ step('members', 'bob-rsvps-and-changes-his-answer', async () => {
 	await goto(page, url);
 	const says = await text(page, 'main');
 	await shot(page, 'mo-event-bob-interested');
-	check('after a reload the page says "You\'re Interested"', /you're interested/i.test(says), says.slice(0, 400));
-	check('and counts him among the interested', /1 interested/i.test(says), says.slice(0, 600));
+	check('after a reload the page says "You\'re Interested"', /you're interested/i.test(says), says);
+	check('and counts him among the interested', /1 interested/i.test(says), says);
 	const who = page.getByRole('button', { name: /interested/i }).filter({ hasText: /\d/ }).first();
 	if (await who.isVisible().catch(() => false)) {
 		await who.click();
 		await sleep(600);
 		const list = await text(page);
 		await shot(page, 'mo-attendees-bob');
-		check('the attendee list names him', list.includes(BOB.handle) || /bob/i.test(list), list.slice(-500));
+		check('the attendee list names him', list.includes(BOB.handle) || /bob/i.test(list), list);
 		await page.keyboard.press('Escape');
 	} else check('the attendee count opens a list', false);
 });
@@ -1051,8 +1090,8 @@ step('members', 'an-answer-written-as-atmo-garden-writes-one', async () => {
 	await allowIfAsked(page, ALICE, url);
 	let says = await text(page, 'main');
 	await shot(page, 'mo-event-alice-garden-answer');
-	check('atmo shows the atmo.garden answer as hers ("You\'re Going")', /you're going/i.test(says), says.slice(0, 400));
-	check('and counts it with bob\'s: 1 going, 1 interested', /1 going/i.test(says) && /1 interested/i.test(says), says.slice(0, 600));
+	check('atmo shows the atmo.garden answer as hers ("You\'re Going")', /you're going/i.test(says), says);
+	check('and counts it with bob\'s: 1 going, 1 interested', /1 going/i.test(says) && /1 interested/i.test(says), says);
 	// Removed from atmo: the atmo.garden answer goes.
 	await page.getByRole('button', { name: /^remove$/i }).click();
 	await page.getByRole('button', { name: 'Going', exact: true }).waitFor({ timeout: 30_000 });
@@ -1073,7 +1112,7 @@ step('members', 'an-answer-written-as-atmo-garden-writes-one', async () => {
 	check('her answer from atmo updates that record, under its own key', mine.length === 1 && keyOf(mine[0].uri) === second && mine[0].value.status === `${RSVP}#interested`, JSON.stringify(mine.map((r) => [keyOf(r.uri), r.value.status])));
 	await goto(page, url);
 	says = await text(page, 'main');
-	check('after a reload: "You\'re Interested", 2 interested', /you're interested/i.test(says) && /2 interested/i.test(says), says.slice(0, 600));
+	check('after a reload: "You\'re Interested", 2 interested', /you're interested/i.test(says) && /2 interested/i.test(says), says);
 	await page.getByRole('button', { name: /^remove$/i }).click();
 	await page.getByRole('button', { name: 'Going', exact: true }).waitFor({ timeout: 30_000 }).catch(() => {});
 	mine = await ownAnswers(ALICE, S.g2, S.moRkey);
@@ -1092,7 +1131,7 @@ step('members', 'your-events-lists-it', async () => {
 		if (!ok) await sleep(2000);
 	}
 	await shot(page, 'mo-your-events-bob');
-	check('bob\'s Your events lists the members-only event he answered', ok, says.slice(0, 600));
+	check('bob\'s Your events lists the members-only event he answered', ok, says);
 });
 
 step('members', 'outsiders-see-nothing', async () => {
@@ -1100,24 +1139,24 @@ step('members', 'outsiders-see-nothing', async () => {
 	const carol = await signInToAtmo(CAROL);
 	await goto(carol, groupUrl(S.g2));
 	let says = await text(carol, 'main');
-	check("carol (signed in, not a member) sees no members-only event on the group's page", !says.includes(S.moName) && !(await carol.getByTestId('members-only-event').count()), says.slice(0, 300));
+	check("carol (signed in, not a member) sees no members-only event on the group's page", !says.includes(S.moName) && !(await carol.getByTestId('members-only-event').count()), says);
 	const status = await goto(carol, url);
 	says = await text(carol, 'main');
 	await shot(carol, 'mo-event-carol');
 	await describe(carol, 'carol at the event');
-	check('the event page gives her no event and no attendees', !says.includes(S.moName) && !/\d+ (going|interested)/i.test(says), `${status} ${says.slice(0, 300)}`);
+	check('the event page gives her no event and no attendees', !says.includes(S.moName) && !/\d+ (going|interested)/i.test(says), `${status} ${says}`);
 	note(`it answered ${status}`);
 	const visitor = await pageFor('visitor');
 	const vStatus = await goto(visitor, url);
 	says = await text(visitor, 'main');
 	await shot(visitor, 'mo-event-visitor');
-	check('signed out: no event, no attendees, a sign-in offer', !says.includes(S.moName) && !/\d+ (going|interested)/i.test(says) && /sign in/i.test(says), `${vStatus} ${says.slice(0, 300)}`);
+	check('signed out: no event, no attendees, a sign-in offer', !says.includes(S.moName) && !/\d+ (going|interested)/i.test(says) && /sign in/i.test(says), `${vStatus} ${says}`);
 	await goto(visitor, groupUrl(S.g2));
 	check("signed out, the group's page does not list it", !(await text(visitor, 'main')).includes(S.moName));
 	await runCron();
 	await goto(visitor, `${ATMO}/search?${new URLSearchParams({ q: S.moName })}`);
 	says = await text(visitor, 'main');
-	check('search does not find it', /no events found/i.test(says) && !(await visitor.locator(`main a:has-text("${S.moName}")`).count()), says.slice(0, 200));
+	check('search does not find it', /no events found/i.test(says) && !(await visitor.locator(`main a:has-text("${S.moName}")`).count()), says);
 	const pub = await groupRecords(S.g2.did, EVENTS);
 	check("the group's public repo does not hold it", Array.isArray(pub) && !pub.some((x) => x.value?.name === S.moName));
 	const answers = await getJson(`${PDS}/xrpc/com.atproto.repo.listRecords?${new URLSearchParams({ repo: BOB.did, collection: RSVP, limit: '100' })}`).then((r) => (r.status === 200 ? r.body.records : r));
@@ -1159,11 +1198,11 @@ for (const s of steps) {
 	try {
 		await s.fn();
 	} catch (e) {
-		check(`the step ran to its end`, false, e.message.split('\n')[0]);
-		const page = Object.values(pages).at(-1);
-		if (page) await shot(page, `error-${s.name}`);
+		// The whole message: Playwright's call log after its first line says what it waited for.
+		check(`the step ran to its end`, false, e.message);
 		if (s.section === 'setup') failedSetup = true;
 	}
+	await Promise.all(pending.splice(0));
 	log(`  (${((Date.now() - started) / 1000).toFixed(1)}s)`);
 }
 keep();
