@@ -22,6 +22,7 @@ const require = createRequire(new URL('../package.json', import.meta.url));
 const { chromium } = require('playwright');
 const { OAuthClient, MemoryStore } = await import('@atcute/oauth-node-client');
 const G = await import('@atmo-dev/groups');
+const { createSpaceRepo, parseSpaceUri, spaceUri, spaceRecordUri } = await import('@atmo-dev/groups/space');
 
 // ---------- settings ----------
 const need = (n) => {
@@ -82,7 +83,7 @@ fs.mkdirSync(RUN_DIR, { recursive: true });
 fs.writeFileSync(path.join(EVIDENCE, 'latest.txt'), RUN_DIR + '\n');
 
 // ---------- log, masked ----------
-const secrets = [ALICE, BOB, CAROL].map((p) => p.password).concat(CRON_SECRET);
+const secrets = [ALICE, BOB, CAROL].map((p) => p.password).concat(CRON_SECRET).filter(Boolean);
 const JWT = /eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/g;
 const mask = (s) => secrets.reduce((t, x) => t.split(x).join('<hidden>'), String(s)).replace(JWT, '<jwt>');
 const LOG = path.join(RUN_DIR, 'walk.log');
@@ -128,15 +129,22 @@ function check(label, ok, detail) {
 }
 /** Beside a failed check's text: where the page was, all it said, and its picture. */
 async function savePageOfFailure(r, page) {
-	if (!page || page.isClosed()) {
+	try {
+		if (!page || page.isClosed()) {
+			r.shot = null;
+			return;
+		}
+		const u = new URL(page.url());
+		await page.screenshot({ path: path.join(RUN_DIR, r.shot), fullPage: true }).catch(() => (r.shot = null));
+		const says = await page.locator('body').innerText({ timeout: 5_000 }).catch((e) => `(unread: ${e.message.split('\n')[0]})`);
+		fs.appendFileSync(path.join(RUN_DIR, r.text), mask(['--- the page ---', `${u.origin}${u.pathname}`, '', says, ''].join('\n')));
+	} catch (e) {
 		r.shot = null;
-		return;
+		log(`       the page of a failed check was not saved: ${e.message.split('\n')[0]}`);
 	}
-	const at = page.url();
-	await page.screenshot({ path: path.join(RUN_DIR, r.shot), fullPage: true }).catch(() => (r.shot = null));
-	const says = await page.locator('body').innerText({ timeout: 5_000 }).catch((e) => `(unread: ${e.message.split('\n')[0]})`);
-	fs.appendFileSync(path.join(RUN_DIR, r.text), mask(['--- the page ---', at, '', says, ''].join('\n')));
 }
+/** Waits for failed checks' pictures, so they show the page as it failed, not as the step went on. */
+const failuresSaved = () => (pending.length ? Promise.all(pending.splice(0)) : Promise.resolve());
 const note = (...a) => log(`       note: ${a.join(' ')}`);
 const steps = [];
 const step = (section, name, fn) => steps.push({ section, name, fn });
@@ -278,9 +286,9 @@ const proxySeen = [];
 const proxyReloads = [];
 const IMPORT_FAILED =
 	/failed to fetch dynamically imported module|importing a module script failed|error loading dynamically imported module|unable to preload css/i;
-/** nginx's own 502, 503 or 504 page, not an answer of atmo's. */
-const fromProxy = (status, body) =>
-	[502, 503, 504].includes(status) && (body === '' || /nginx|gateway time-?out|bad gateway|service temporarily unavailable/i.test(body));
+/** nginx's own 502, 503 or 504 page (it ends `<hr><center>nginx…</center>`), not an answer of
+ *  atmo's, which may send a 502 or 503 itself. An unread body is atmo's. */
+const fromProxy = (status, body) => [502, 503, 504].includes(status) && typeof body === 'string' && /<center>nginx/i.test(body);
 function proxyTrouble(key, page, what) {
 	troubleOf(page).push(what);
 	proxySeen.push({ step: CURRENT, page: key, what });
@@ -293,11 +301,11 @@ async function onServerError(key, page, r) {
 	if (u.origin === HOST) return log(`       [${key}] ${what}`);
 	// A script chunk is a file the build made; a 5xx for one is the way there, whatever it says.
 	if (u.pathname.startsWith('/_app/immutable/')) return proxyTrouble(key, page, `${what} (a script chunk)`);
-	const body = await r.text().catch(() => '');
+	const body = await r.text().catch(() => null);
 	if (fromProxy(r.status(), body)) return proxyTrouble(key, page, `${what} (the proxy's own answer)`);
 	log(`       [${key}] ${what}`);
-	const kind = u.pathname.startsWith('/_app/remote') ? 'remote call' : r.request().resourceType() === 'document' ? 'page' : null;
-	if (kind) appErrors.push({ page: key, what: `${what} (a ${kind})`, body: body.slice(0, 4_000) });
+	const kind = u.pathname.startsWith('/_app/remote') ? 'remote call' : r.request().resourceType() === 'document' ? 'page' : 'request';
+	appErrors.push({ page: key, what: `${what} (a ${kind})`, body: body === null ? '(body unread)' : body.slice(0, 4_000) });
 }
 
 // ---------- browsers ----------
@@ -342,6 +350,7 @@ async function closePage(key) {
 	}
 }
 async function pageFor(key, { fresh = false } = {}) {
+	await failuresSaved();
 	ranNow()?.browsers.add(key);
 	if (pages[key] && !fresh) return (lastPage = pages[key]);
 	if (pages[key]) await closePage(key);
@@ -364,7 +373,7 @@ async function pageFor(key, { fresh = false } = {}) {
 	});
 	page.on('requestfailed', (q) => {
 		const u = new URL(q.url());
-		if (u.origin === ATMO && u.pathname.startsWith('/_app/immutable/'))
+		if (u.origin === ATMO && u.pathname.startsWith('/_app/immutable/') && q.failure()?.errorText !== 'net::ERR_ABORTED')
 			proxyTrouble(key, page, `${q.failure()?.errorText ?? 'failed'} GET ${u.origin}${u.pathname} (a script chunk)`);
 	});
 	page.on('response', (r) => {
@@ -397,6 +406,7 @@ const hydrated = (page) =>
 const text = async (page, sel = 'body') =>
 	(await page.locator(sel).first().innerText({ timeout: 15_000 }).catch(() => '')).replace(/\s+/g, ' ');
 async function shot(page, slug) {
+	await failuresSaved();
 	const name = `${nextShot()}-${slug}.png`;
 	const file = path.join(RUN_DIR, name);
 	const taken = await page.screenshot({ path: file, fullPage: true }).then(() => true, () => false);
@@ -415,6 +425,7 @@ async function describe(page, label) {
 }
 /** Loads `url` and answers its status. Reloads it while the proxy, not atmo, spoiled the load. */
 const goto = async (page, url) => {
+	await failuresSaved();
 	lastPage = page;
 	const where = url.split('?')[0];
 	for (let reload = 0; ; reload++) {
@@ -448,6 +459,7 @@ const goto = async (page, url) => {
 /** Drives the pages a click led to (the PDS's sign-in and consent, the group host's console) until
  *  `done(url)`. `seen` collects what each outside page said, for the log. */
 async function through(page, who, done, { seen = [] } = {}) {
+	await failuresSaved();
 	let lastUrl = '';
 	for (let i = 0; i < 150; i++) {
 		const u = new URL(page.url());
@@ -1005,7 +1017,6 @@ step('limits', 'sign-out-and-in-again', async () => {
 // ====================================================================================
 // members-only events, in the group's calendar `self`, shared with atmo.garden
 // ====================================================================================
-const { createSpaceRepo, parseSpaceUri, spaceUri, spaceRecordUri } = await import('@atmo-dev/groups/space');
 const CALENDAR = 'community.lexicon.calendar.collection';
 const RSVP = 'community.lexicon.calendar.rsvp';
 const EVENT_WRITE = `space:${CALENDAR}?collection=${EVENTS}`;
@@ -1085,7 +1096,15 @@ const choice = (page, name) =>
 // of groups the walk made, and any public RSVP of theirs to such a group's event, are deleted.
 // Nothing else is touched: only these test accounts' own records, on this local network.
 const HOST_NAME = new URL(HOST).hostname;
-const WALK_HANDLE = new RegExp(`^(hill|dale)[a-z0-9]+\\.${HOST_NAME.replace(/\./g, '\\.')}$`);
+const WALK_HANDLE = new RegExp(`^(hill|dale)([0-9a-z]{8})\\.${HOST_NAME.replace(/\./g, '\\.')}$`);
+/** `hill<run>` or `dale<run>`, where the run is Date.now() in base 36 from the last year, as the
+ *  walk names its groups; so `hillclimbers` is not one. */
+function walkHandle(handle) {
+	const m = WALK_HANDLE.exec(handle);
+	if (!m) return false;
+	const made = parseInt(m[2], 36);
+	return made <= Date.now() && made > Date.now() - 366 * 24 * 3600 * 1000;
+}
 const walkGroupChecks = new Map();
 /** Whether `did` is a group the walk made: remembered, or a group at this host under a handle only
  *  the walk gives (hill… or dale…), by its PLC document on this network. */
@@ -1100,7 +1119,7 @@ function isWalkGroup(did) {
 					if (r.status !== 200) return false;
 					const pds = r.body.service?.find((x) => x.id === '#atproto_pds')?.serviceEndpoint;
 					const handle = r.body.alsoKnownAs?.find((a) => a.startsWith('at://'))?.slice(5) ?? '';
-					return Boolean(pds) && new URL(pds).origin === HOST && WALK_HANDLE.test(handle);
+					return Boolean(pds) && new URL(pds).origin === HOST && walkHandle(handle);
 				})
 				.catch(() => false)
 		);
@@ -1155,6 +1174,7 @@ async function clearEarlierAnswers(who) {
 	for (let i = 0; i < 10; i++) {
 		const q = new URLSearchParams({ repo: who.did, collection: RSVP, limit: '100', ...(cursor ? { cursor } : {}) });
 		const page = await getJson(`${PDS}/xrpc/com.atproto.repo.listRecords?${q}`);
+		if (page.status !== 200) left.push(`${who.name}'s public RSVPs unlisted: ${page.status} ${page.text.slice(0, 200)}`);
 		const records = page.status === 200 && Array.isArray(page.body.records) ? page.body.records : [];
 		for (const r of records) {
 			const authority = /^at:\/\/([^/]+)\//.exec(r.value?.subject?.uri ?? '')?.[1];
@@ -1448,7 +1468,7 @@ function writeIndex() {
 	const app = `${process.env.WALK_APP_BRANCH ?? '?'} @ ${process.env.WALK_APP_REV ?? '?'}`;
 	fs.writeFileSync(
 		path.join(RUN_DIR, 'results.json'),
-		JSON.stringify(
+		mask(JSON.stringify(
 			{
 				started: STARTED.toISOString(),
 				app,
@@ -1463,11 +1483,14 @@ function writeIndex() {
 			},
 			null,
 			'\t'
-		)
+		))
 	);
+	const now = Date.now();
+	/** How long a step ran, or has run so far. */
+	const took = (r) => (r.skipped ? 0 : r.ms || now - r.started);
 	const videoLinks = (r) =>
 		videos
-			.filter((v) => v.kept && r.browsers.has(v.key) && v.opened <= r.started + r.ms && (v.closed ?? Infinity) >= r.started)
+			.filter((v) => v.kept && r.browsers.has(v.key) && v.opened <= r.started + took(r) && (v.closed ?? Infinity) >= r.started)
 			.map((v) => {
 				const at = Math.max(0, r.started - v.opened);
 				return `<a href="video/${href(v.file)}#t=${Math.floor(at / 1000)}">${esc(v.key)} at ${clock(at)}</a>`;
@@ -1519,14 +1542,25 @@ details { margin-left: 3em; } pre { white-space: pre-wrap; word-break: break-wor
 ${results.length - failed.length} of ${results.length} checks passed · ${ran.length} steps · ${proxyReloads.length} reload(s) for the proxy ·
 <a href="walk.log">log</a> · <a href="results.json">results.json</a></p>
 ${failed.length ? `<h2>Failed</h2><ul class="summary">${failed.map((f) => `<li><a href="#s${ran.findIndex((r) => r.name === f.step) + 1}">${esc(f.step)}</a>: ${esc(f.label)}</li>`).join('')}</ul>` : ''}
-${videos.some((v) => v.kept) ? `<p class="video">videos: ${videos.filter((v) => v.kept).map((v) => `<a href="video/${href(v.file)}">${esc(v.file)}</a>`).join(' · ')}</p>` : '<p class="video">no video</p>'}
+${videos.length ? `<p class="video">videos: ${videos.map((v) => (v.kept ? `<a href="video/${href(v.file)}">${esc(v.file)}</a>` : `${esc(v.file)} (${v.page ? 'still recording' : 'not kept'})`)).join(' · ')}</p>` : '<p class="video">no video</p>'}
 ${ran.map(stepBlock).join('\n')}
 </body></html>
 `;
-	fs.writeFileSync(path.join(RUN_DIR, 'index.html'), html);
+	fs.writeFileSync(path.join(RUN_DIR, 'index.html'), mask(html));
 }
 
 // ---------- run ----------
+let stopping = false;
+for (const signal of ['SIGINT', 'SIGTERM'])
+	process.once(signal, async () => {
+		if (stopping) return;
+		stopping = true;
+		log(`\nstopped by ${signal}: closing the browsers and writing the index`);
+		for (const key of Object.keys(pages)) await closePage(key).catch(() => {});
+		await browser.close().catch(() => {});
+		writeIndex();
+		process.exit(130);
+	});
 let failedSetup = false;
 try {
 	for (const s of steps) {
@@ -1559,7 +1593,7 @@ try {
 		const proxyHere = proxySeen.filter((p) => p.step === CURRENT);
 		if (failedHere && proxyHere.length)
 			note(`the proxy spoiled ${proxyHere.length} request(s) in this step; a failure here may be the proxy's: ${proxyHere.map((p) => `[${p.page}] ${p.what}`).join('; ')}`);
-		await Promise.all(pending.splice(0));
+		await failuresSaved();
 		ranNow().ms = Date.now() - started;
 		log(`  (${(ranNow().ms / 1000).toFixed(1)}s)`);
 		// Kept as it goes, so a run cut short still has its page.

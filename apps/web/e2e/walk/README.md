@@ -92,11 +92,12 @@ and `walk-groups.json` (every group the walk has made, so later runs can clear o
 
 - **Proxy 504s.** On Docker Desktop the proxy answers 504 in bursts, mostly for script chunks.
   When a page load meets one (a 5xx for a chunk, nginx's own 502/503/504 page, a failed dynamic
-  import), the walk reloads it, up to 3 times, and logs each reload as `[proxy]`. A 5xx from atmo
-  itself for a page or a remote call is never reloaded away: it fails the step. Clicks are not
+  import), the walk reloads it, up to 3 times, and logs each reload as `[proxy]`. Any other 5xx
+  from atmo (a 502 or 503 of its own included) is never reloaded away: it fails the step. Clicks are not
   retried; a step that fails after proxy trouble says so in a note.
 - **Leftover answers.** The test accounts are the same every run. Before `members` (and at the
   start with `WALK_FRESH=1`) the walk deletes alice's and bob's RSVPs from the calendars of groups
-  the walk made (remembered in `evidence/walk-groups.json`, or found by their `hill…`/`dale…`
-  handle at this group host), and their public RSVPs to those groups' events, so Your events
+  the walk made (remembered in `evidence/walk-groups.json`, or found at this group host by
+  the handle the walk gives them: `hill` or `dale` and a run id that reads as a time in the last
+  year), and their public RSVPs to those groups' events, so Your events
   (which shows six) isn't filled by old runs. It touches nothing else.
