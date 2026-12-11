@@ -138,7 +138,7 @@ describe("a server's list, or a search's", () => {
 describe('making a group', () => {
 	const signedIn = { canLink: true, signedIn: true, you: 'did:plc:alice' };
 	const WHAT_A_GROUP_IS =
-		"A group is a community with its own page that others can find, where members whose role allows it post as the group. Group events are made from the group's page, as the group.";
+		"A group is a community with its own page that others can find and ask to join, where members whose role allows it post as the group. Group events are made from the group's page, as the group.";
 
 	it("opens the group host's own page for it, in a new tab, and says where its events are posted from", () => {
 		const html = page({ ...signedIn, newGroupUrl: 'https://host.example/new' });
@@ -153,6 +153,36 @@ describe('making a group', () => {
 		expect(text(html)).not.toMatch(/\blink it\b|Link group/i);
 	});
 
+	it("puts the person's own groups above Make a group, and asks for the permission there when it's missing", () => {
+		const yourGroups = [{ did: 'did:plc:a', name: 'Choir', handle: null }];
+		const linked = [{ did: 'did:plc:mine', name: 'Mine', handle: null, description: null }];
+		const listed = text(
+			page({ ...signedIn, newGroupUrl: 'https://host.example/new', yourGroups, linked })
+		);
+		expect(listed.indexOf('Choir')).toBeLessThan(listed.indexOf('Make a group'));
+		expect(listed.indexOf('Mine')).toBeLessThan(listed.indexOf('Make a group'));
+
+		const asked = text(
+			page({
+				...signedIn,
+				newGroupUrl: 'https://host.example/new',
+				yourGroups: null,
+				access: 'ask'
+			})
+		);
+		expect(asked).toContain('Your groups');
+		expect(asked.indexOf('Your groups')).toBeLessThan(asked.indexOf('Allow joining groups'));
+		expect(asked.indexOf('Allow joining groups')).toBeLessThan(asked.indexOf('Make a group'));
+		expect(asked).not.toContain("atmo doesn't know of any group you're in yet.");
+	});
+
+	it("says the person's groups could not be loaded, rather than leaving them out", () => {
+		const shown = text(page({ ...signedIn, yourGroups: null, yourGroupsUnavailable: true }));
+		expect(shown).toContain('Your groups');
+		expect(shown).toContain('Your groups could not be loaded. Try again shortly.');
+		expect(shown).not.toContain("You aren't in any group");
+	});
+
 	it('words posting for a group by its address as posting, folded below the lists', () => {
 		const linked = [
 			{ did: 'did:plc:mine', name: 'Mine', handle: 'mine.example', description: null }
@@ -165,7 +195,9 @@ describe('making a group', () => {
 		expect(text(folded)).toContain(
 			"Enter the group's address. You'll approve atmo at the group host to post events as the group. It only works if your role in the group allows posting."
 		);
-		expect(text(folded)).toContain('Seeing a group or going to its events never needs this.');
+		expect(text(folded)).toContain(
+			"Members don't need this to join a group or to go to its events."
+		);
 		expect(html.indexOf('<details')).toBeGreaterThan(html.indexOf('Groups you post for'));
 		expect(page({})).not.toContain('Approve posting');
 	});
