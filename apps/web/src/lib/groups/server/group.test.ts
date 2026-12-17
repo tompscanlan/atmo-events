@@ -484,14 +484,34 @@ describe('readPublicMeta', () => {
 		return { exchanges, asked };
 	}
 
-	it('uses the pinned index and treats a denied read as closed', async () => {
-		lookup
-			.mockResolvedValueOnce({ name: 'Knitters', publicRead: true })
-			.mockResolvedValueOnce(null);
+	it('reads the pinned index, and asks the host nothing when that answers', async () => {
+		const host = hostForAnyone();
+		lookup.mockResolvedValueOnce({ name: 'Knitters', publicRead: true });
 		expect(await readPublicMeta(GROUP, HOST)).toMatchObject({ profile: { name: 'Knitters' } });
 		expect(lookup).toHaveBeenCalledWith(HOST, GROUP);
-		expect(await readPublicMeta(GROUP, HOST)).toBe('closed');
+		expect(host.asked).toEqual([]);
 	});
+
+	// `publicRead` drops the cached profile for `closed` alone, and keeps it when this throws.
+	it.each([
+		['SpaceNotFound', 'closed'],
+		['SpaceDeleted', 'closed'],
+		['RepoDeactivated', 'no answer'],
+		['AppNotAuthorized', 'no answer']
+	])("after the index refuses, takes the host's %s for %s", async (refusal, kind) => {
+		hostForAnyone(refusal);
+		lookup.mockResolvedValueOnce(null);
+		const read = readPublicMeta(GROUP, HOST);
+		if (kind === 'closed') expect(await read).toBe('closed');
+		else await expect(read).rejects.toMatchObject({ name: 'GroupsError', error: refusal });
+	});
+
+	it('is no answer when the index refuses what the host lets anyone read', async () => {
+		hostForAnyone();
+		lookup.mockResolvedValueOnce(null);
+		await expect(readPublicMeta(GROUP, HOST)).rejects.toMatchObject({ kind: 'unavailable' });
+	});
+
 	it('reads its picture the same way, and takes a closed space for closed (readPublicPicture)', async () => {
 		const host = hostForAnyone();
 		const cid = CID.toString(await CID.create(0x55, BLOB));

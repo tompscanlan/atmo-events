@@ -367,7 +367,21 @@ export async function readPublicMeta(
 ): Promise<GroupMeta | 'closed'> {
 	const index = groupIndex(origin);
 	const meta = await indexedMeta(index, groupDid);
-	return meta === null ? 'closed' : shownMeta(meta);
+	if (meta !== null) return shownMeta(meta);
+	// The index gives anyone the same refusal whatever the reason, so as not to say which spaces
+	// exist. The host is asked for its own, since a copy is dropped for a closed group alone.
+	try {
+		await groupReader(null, { did: groupDid, origin }).get({
+			space: metaSpaceUri(groupDid),
+			repo: groupDid,
+			collection: SPACE_POLICY_COLLECTION,
+			rkey: SELF_KEY
+		});
+	} catch (e) {
+		if (closedToAnyone(e)) return 'closed';
+		throw e;
+	}
+	throw new GroupsError('unavailable', 'The host and the index disagree on a public read');
 }
 
 /** The host's refusal of a read as anyone that says the space is not open to all, or is deleted. */
