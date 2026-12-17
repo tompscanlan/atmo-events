@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { spaceRecordUri } from '@atmo-dev/groups/ids';
+import { spaceRecordUri } from '@atmo-dev/contrail-groups/client';
 import { confirmMembership, writeConfirmation } from './confirmation';
 import type { XrpcHandle } from './xrpc';
 

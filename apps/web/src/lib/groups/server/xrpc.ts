@@ -1,8 +1,11 @@
-// How group code tells failures apart. Reads, a person's own acts and a group's public records go
-// through @atmo-dev/groups, whose one error is `GroupsError`; a picture uploaded as the group and
-// the read of its declaration go through lib/spaces' XRPC, whose error is `XrpcError`. Each check
-// here reads both.
-import { isGroupsError, isRefusal } from '@atmo-dev/groups';
+// Live reads and Contrail writes each have their own GroupsError constructor.
+// Accept both at the boundary so a refusal stays a refusal during the migration.
+import {
+	isGroupsError as isReadError,
+	type GroupsError,
+	type RefusalReason
+} from '@atmo-dev/groups';
+import { isGroupsError as isWriteError } from '@atmo-dev/contrail-groups/client';
 import {
 	OAuthResponseError,
 	TokenInvalidError,
@@ -82,4 +85,12 @@ export function hostLacksMethod(e: unknown): boolean {
 	if (!isGroupsError(e) || e.source !== 'host') return false;
 	if (e.status === 501 || e.error === 'MethodNotImplemented') return true;
 	return e.status === 404 && (e.error === undefined || e.error === 'XRPCNotSupported');
+}
+
+export function isGroupsError(e: unknown, kind?: GroupsError['kind']): e is GroupsError {
+	return isReadError(e, kind) || isWriteError(e, kind);
+}
+
+export function isRefusal(e: unknown, reason?: RefusalReason): e is GroupsError {
+	return isGroupsError(e, 'refused') && (reason === undefined || e.reason === reason);
 }

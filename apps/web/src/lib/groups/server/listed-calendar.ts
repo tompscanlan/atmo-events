@@ -3,7 +3,11 @@
 // a listed space is comes from the policy its authority publishes in it
 // (`com.atproto.space.policy/self`): a group's is `org.atgrp.policy`; a private event's, as atmo
 // makes it, a memberspace guest list. Never from the space's address alone.
-import { GROUP_POLICY_TYPE, SPACE_POLICY_COLLECTION, spaceUri } from '@atmo-dev/groups/ids';
+import {
+	GROUP_POLICY_TYPE,
+	SPACE_POLICY_COLLECTION,
+	spaceUri
+} from '@atmo-dev/contrail-groups/client';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import { credentialSpaceReader } from '#lib/spaces/server/space-read.js';
 import { CALENDAR_SPACE_TYPE } from '../calendar';

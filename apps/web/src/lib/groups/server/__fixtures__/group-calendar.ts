@@ -4,7 +4,7 @@
 // writes their own records; and the host's credential and the reads made with it, which a test
 // routes its network through. The host gives a credential only to a holder the test lets read,
 // and answers its own listing of the calendar (`org.atgrp.internal.listSpaceRecords`) only to one.
-import { recordCid } from '@atmo-dev/groups/space';
+import { recordCid } from '@atmo-dev/contrail-groups/client';
 import { fakeKemHost } from '#lib/spaces/server/__fixtures__/space-mac-host.js';
 import { GROUP_META_READ_SCOPE, MEMBERS_ONLY_SCOPES } from '../../scopes';
 import type { XrpcHandle } from '../xrpc';

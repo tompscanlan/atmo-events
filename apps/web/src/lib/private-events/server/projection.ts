@@ -14,7 +14,7 @@ import {
 	SpaceProtocolError
 } from '@atmo-dev/contrail-spaces';
 import { getDelegationToken } from '@atmo-dev/contrail-spaces/consumer';
-import { GROUP_POLICY_TYPE } from '@atmo-dev/groups/ids';
+import { GROUP_POLICY_TYPE } from '@atmo-dev/contrail-groups/client';
 import {
 	createSpacesWorker,
 	SpacesRuntimeError,

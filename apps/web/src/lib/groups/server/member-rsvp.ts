@@ -7,14 +7,8 @@
 // the member's own access, which also proves the host lets them see it, and for a member's event
 // only from a repo the calendar's authority lists as a writer).
 import * as TID from '@atcute/tid';
-import {
-	isGroupsError,
-	isRefusal,
-	type GroupAt,
-	type SpaceReader,
-	type SpaceWriter
-} from '@atmo-dev/groups';
-import { createSpaceRepo, recordCid, type SpaceRepo } from '@atmo-dev/groups/space';
+import { type GroupAt, type SpaceReader, type SpaceWriter } from '@atmo-dev/groups';
+import { createSpaceRepo, recordCid, type SpaceRepo } from '@atmo-dev/contrail-groups/client';
 import { buildAttendee, type AttendeeInfo, type FlatEventRecord } from '#lib/contrail.js';
 import { namePeople, type Person } from '#lib/private-events/server/events.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
@@ -39,7 +33,7 @@ import {
 } from './calendar-read';
 import { resolveGroup } from './group';
 import { groups } from './groups';
-import { errorKind, isLinkBroken, XrpcError } from './xrpc';
+import { errorKind, isGroupsError, isRefusal, isLinkBroken, XrpcError } from './xrpc';
 
 const REFUSALS = {
 	'no-grant':

@@ -18,7 +18,6 @@
 import * as v from '@atcute/lexicons/validations';
 import {
 	isCid,
-	isGroupsError,
 	type GroupAt,
 	type HostSpaceRecord,
 	parsePublishedPolicy,
@@ -31,14 +30,12 @@ import {
 	isRecordKey,
 	parseSpaceRecordUri,
 	SPACE_POLICY_COLLECTION,
-	spaceRecordUri
-} from '@atmo-dev/groups/ids';
-import {
+	spaceRecordUri,
 	createSpaceRepo,
 	DEFAULT_ANSWER_LIMIT_BYTES,
 	DEFAULT_TIMEOUT_MS,
 	recordCid
-} from '@atmo-dev/groups/space';
+} from '@atmo-dev/contrail-groups/client';
 import type { FlatEventRecord } from '#lib/contrail.js';
 import { RSVP_COLLECTION, RSVP_STATUSES, type RsvpStatus } from '#lib/private-events/ids.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
@@ -50,7 +47,7 @@ import type { GroupWriter } from './context';
 import { groups, hostsWithoutListing } from './groups';
 import { isPermissionRefusal } from './person';
 import { within } from './limits';
-import { errorKind, xrpc, XrpcError, type XrpcHandle } from './xrpc';
+import { errorKind, isGroupsError, xrpc, XrpcError, type XrpcHandle } from './xrpc';
 
 /** A refusal by the reader's own server of what their sign-in grants this site, or by the group
  *  host of what a link's approval grants: theirs to allow, never a sign they are not a member.

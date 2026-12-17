@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import { SpaceProtocolError } from '@atmo-dev/contrail-spaces';
 import { SpacesRuntimeError, type SpacesWorkerOptions } from '@atmo-dev/contrail-spaces/worker';
-import { GROUP_POLICY_TYPE } from '@atmo-dev/groups/ids';
+import { GROUP_POLICY_TYPE } from '@atmo-dev/contrail-groups/client';
 import { calendarSpaceUri } from '#lib/groups/calendar.js';
 import { EVENT_COLLECTION, privateEventSpace, RSVP_COLLECTION } from '../ids';
 import type { CallerSession } from './caller';

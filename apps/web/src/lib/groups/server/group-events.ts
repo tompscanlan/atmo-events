@@ -8,14 +8,12 @@
 // answering is the one that keeps them.
 import * as v from '@atcute/lexicons/validations';
 import {
-	isGroupsError,
-	isRefusal,
 	parsePublishedPolicy,
 	type GroupAt,
 	type GroupsError,
 	type SpaceRecord
 } from '@atmo-dev/groups';
-import { createSpaceRepo } from '@atmo-dev/groups/space';
+import { createSpaceRepo } from '@atmo-dev/contrail-groups/client';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import { holdsGuestGrant } from '#lib/private-events/scopes.js';
 import { mainSchema as eventSchema } from '../../../lexicon-types/types/community/lexicon/calendar/event';
@@ -27,7 +25,7 @@ import type { GroupWriter } from './context';
 import { groups } from './groups';
 import { pinnedGroup } from './member-rsvp';
 import { readRolesAsPerson } from './person';
-import { errorKind, isLinkBroken, isRoleRefused } from './xrpc';
+import { errorKind, isGroupsError, isRefusal, isLinkBroken, isRoleRefused } from './xrpc';
 
 const REFUSALS = {
 	'not-an-event': 'That is not a valid event, so nothing was saved.',

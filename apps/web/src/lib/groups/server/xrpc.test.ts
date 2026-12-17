@@ -1,3 +1,4 @@
+import { GroupsError as WriteError } from '@atmo-dev/contrail-groups/client';
 import { describe, expect, it, vi } from 'vitest';
 import { createGroups, GroupsError } from '@atmo-dev/groups';
 import { OAuthResponseError, TokenRefreshError } from '@atcute/oauth-node-client';
@@ -119,4 +120,12 @@ describe('a host without a method of its own', () => {
 			hostLacksMethod(new GroupsError('unavailable', 'x', { status: 501, source: 'own-server' }))
 		).toBe(false);
 	});
+});
+
+it('recognizes permission refusals from both the live reader and the Contrail writer', () => {
+	for (const Failure of [GroupsError, WriteError]) {
+		const denied = new Failure('refused', 'denied', { reason: 'no-permission' });
+		expect(isRoleRefused(denied)).toBe(true);
+		expect(isLinkBroken(denied)).toBe(false);
+	}
 });

@@ -9,7 +9,11 @@ import {
 	parseMembership,
 	type GroupAt as HostedGroup
 } from '@atmo-dev/groups';
-import { MEMBERSHIP_COLLECTION, membershipRkey, membersSpaceUri } from '@atmo-dev/groups/ids';
+import {
+	MEMBERSHIP_COLLECTION,
+	membershipRkey,
+	membersSpaceUri
+} from '@atmo-dev/contrail-groups/client';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import type { GroupJoinPolicy } from '../ids';
 import { shownMeta, type GroupMeta } from './group';

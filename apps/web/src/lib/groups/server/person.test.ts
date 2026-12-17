@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GroupsError, type GroupMeta } from '@atmo-dev/groups';
-import { MEMBERSHIP_COLLECTION, membershipRkey, membersSpaceUri } from '@atmo-dev/groups/ids';
+import {
+	MEMBERSHIP_COLLECTION,
+	membershipRkey,
+	membersSpaceUri
+} from '@atmo-dev/contrail-groups/client';
 
 // The reads themselves are @atmo-dev/groups', which has its own tests of where they go and how
 // each record is checked. These hold this site's side: the group it reads at the origin already

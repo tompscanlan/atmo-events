@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import { isGroupsError } from '@atmo-dev/groups';
-import { createSpaceRepo, recordCid } from '@atmo-dev/groups/space';
+import { createSpaceRepo, recordCid } from '@atmo-dev/contrail-groups/client';
 import { memoryKV } from './__fixtures__/kv';
 import {
 	ANSWER_CID,

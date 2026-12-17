@@ -13,7 +13,7 @@ import {
 	PINNED,
 	READY_POLICY
 } from './__fixtures__/group-calendar';
-import { createSpaceRepo, recordCid } from '@atmo-dev/groups/space';
+import { createSpaceRepo, recordCid } from '@atmo-dev/contrail-groups/client';
 import * as TID from '@atcute/tid';
 import { forgetGroups, groups } from './groups';
 

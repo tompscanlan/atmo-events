@@ -18,15 +18,16 @@ import {
 	JOIN_REQUEST_SCOPE,
 	MY_GROUPS_SCOPE,
 	PARTICIPATE_SET_SCOPE,
-	SPACE_RECORDS_SCOPE
-} from '@atmo-dev/groups';
-import { GET_ACTOR_GROUPS, GET_JOIN_REQUEST, LIST_SPACE_RECORDS } from '@atmo-dev/groups/ids';
+	SPACE_RECORDS_SCOPE,
+	GET_ACTOR_GROUPS,
+	GET_JOIN_REQUEST,
+	LIST_SPACE_RECORDS
+} from '@atmo-dev/contrail-groups/client';
 import { GUEST_SCOPE, GUEST_SCOPES, holdsGuestGrant } from '../private-events/scopes.ts';
 import { CALENDAR_SPACE_TYPE } from './calendar.ts';
 import { GROUP_EVENT_COLLECTION, SELF_KEY } from './ids.ts';
 
-// The scope strings and the checks of a granted scope are @atmo-dev/groups'. Here: which of them
-// this site asks for, and the two questions its pages put to a granted scope.
+// Contrail Groups defines and checks the scopes. This site chooses which to request.
 
 export {
 	CONFIRMED_GROUPS_SCOPE,

@@ -2,7 +2,7 @@
 // owns at its group host, which only the group's roles may read. Its type is the one private
 // events use, so the same scopes and calendar apps read it. Values only, so the pages and the
 // login settings can import them: relative, as the Vite config loads those.
-import { parseSpaceUri, spaceRecordUri, spaceUri } from '@atmo-dev/groups/ids';
+import { parseSpaceUri, spaceRecordUri, spaceUri } from '@atmo-dev/contrail-groups/client';
 import { EVENT_COLLECTION, PRIVATE_CALENDAR_TYPE } from '../private-events/ids.ts';
 
 export const CALENDAR_SPACE_TYPE = PRIVATE_CALENDAR_TYPE;

@@ -8,7 +8,7 @@
 // its own, and one that fails or is slow is left out alone. Nothing here is kept, and nothing
 // reaches the index.
 import type { SpaceWriter } from '@atmo-dev/groups';
-import { parseSpaceRecordUri, parseSpaceUri } from '@atmo-dev/groups/ids';
+import { parseSpaceRecordUri, parseSpaceUri } from '@atmo-dev/contrail-groups/client';
 import type { FlatEventRecord } from '#lib/contrail.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import type { RsvpStatus } from '#lib/private-events/ids.js';

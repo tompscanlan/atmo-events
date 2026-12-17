@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import * as CID from '@atcute/cid';
 import { metaOf } from '@atmo-dev/groups';
-import { spaceRecordUri } from '@atmo-dev/groups/ids';
+import { spaceRecordUri } from '@atmo-dev/contrail-groups/client';
 import { fakeKemHost } from '#lib/spaces/server/__fixtures__/space-mac-host.js';
 import { isAuthRefused, isRoleRefused, isSpaceRefused, XrpcError, type XrpcHandle } from './xrpc';
 
