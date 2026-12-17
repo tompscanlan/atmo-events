@@ -12,12 +12,8 @@ import type { GroupsRuntime } from '@atmo-dev/contrail-groups';
 import { GROUP_EVENT_COLLECTION } from '../ids';
 import { afterAccepted, groupIndex, readIndexedCalendar } from './projection';
 import * as TID from '@atcute/tid';
-import {
-	type GroupAt,
-	createSpaceRepo,
-	recordCid,
-	type SpaceRepo
-} from '@atmo-dev/contrail-groups/client';
+import { type GroupAt } from '@atmo-dev/groups';
+import { createSpaceRepo, recordCid, type SpaceRepo } from '@atmo-dev/groups/space';
 import { buildAttendee, type AttendeeInfo, type FlatEventRecord } from '#lib/contrail.js';
 import { namePeople, type Person } from '#lib/private-events/server/events.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';

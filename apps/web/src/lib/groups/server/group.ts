@@ -4,15 +4,13 @@
 // profile is cached for visitors, in a table of its own.
 import {
 	metaOf,
-	createSpaceRepo,
-	ABOUT_COLLECTION,
-	CONFIG_COLLECTION,
-	SPACE_POLICY_COLLECTION,
 	GroupsError,
 	isGroupsError,
 	isRefusal,
 	type GroupMeta as HostedMeta
-} from '@atmo-dev/contrail-groups/client';
+} from '@atmo-dev/groups';
+import { ABOUT_COLLECTION, CONFIG_COLLECTION, SPACE_POLICY_COLLECTION } from '@atmo-dev/groups/ids';
+import { createSpaceRepo } from '@atmo-dev/groups/space';
 import { groupReader } from './group-reader';
 import { groupIndex, indexedMeta } from './projection';
 import { env } from 'cloudflare:workers';
@@ -310,7 +308,7 @@ export interface LinkedMeta extends GroupMeta {
 	joinPolicy: GroupJoinPolicy | null;
 }
 
-/** A group's meta space as @atmo-dev/contrail-groups/client read it, as this site shows it: no profile without a
+/** A group's meta space as @atmo-dev/groups read it, as this site shows it: no profile without a
  *  name, which the about record requires; a picture only when its CID is one this site serves. */
 export function shownMeta(meta: HostedMeta): GroupMeta {
 	const { name, description, website, avatar } = meta;

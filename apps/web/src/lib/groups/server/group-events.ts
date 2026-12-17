@@ -9,13 +9,8 @@
 import { groupReader } from './group-reader';
 import { afterAccepted, groupIndex } from './projection';
 import * as v from '@atcute/lexicons/validations';
-import {
-	parsePublishedPolicy,
-	type GroupAt,
-	type GroupsError,
-	type SpaceRecord,
-	createSpaceRepo
-} from '@atmo-dev/contrail-groups/client';
+import { parsePublishedPolicy, type GroupAt, type GroupsError } from '@atmo-dev/groups';
+import { type SpaceRecord, createSpaceRepo } from '@atmo-dev/groups/space';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import { holdsGuestGrant } from '#lib/private-events/scopes.js';
 import { mainSchema as eventSchema } from '../../../lexicon-types/types/community/lexicon/calendar/event';

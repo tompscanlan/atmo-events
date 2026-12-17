@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit';
-import { isGroupsError } from '@atmo-dev/contrail-groups/client';
+import { isGroupsError } from '@atmo-dev/groups';
 import { command, getRequestEvent } from '$app/server';
 import * as v from 'valibot';
 import { EVENT_PLACEMENTS } from './event-placement';

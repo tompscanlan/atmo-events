@@ -1,4 +1,4 @@
-import { describeError } from '@atmo-dev/contrail-groups/client';
+import { describeError } from '@atmo-dev/groups';
 import { groupsEnabled } from '#lib/groups/server/enabled.js';
 import {
 	isDeclared,

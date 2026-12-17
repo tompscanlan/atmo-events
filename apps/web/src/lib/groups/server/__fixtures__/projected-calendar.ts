@@ -1,4 +1,4 @@
-import { recordCid } from '@atmo-dev/contrail-groups/client';
+import { recordCid } from '@atmo-dev/groups/space';
 import type { GroupReadList } from '@atmo-dev/contrail-groups';
 import { GROUP, CALENDAR, type fakeCalendar } from './group-calendar';
 /** The most records the index reads in one page of a list. */

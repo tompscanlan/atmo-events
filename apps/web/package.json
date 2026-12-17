@@ -89,6 +89,7 @@
 		"@atmo-dev/contrail": "0.42.0",
 		"@atmo-dev/contrail-groups": "0.1.0",
 		"@atmo-dev/contrail-spaces": "0.7.0",
+		"@atmo-dev/groups": "0.6.0",
 		"@atmo-dev/kit": "0.54.0",
 		"@atproto/lex-json": "0.1.11",
 		"@internationalized/date": "^3.12.4",

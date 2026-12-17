@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GroupsError } from '@atmo-dev/contrail-groups/client';
+import { GroupsError } from '@atmo-dev/groups';
 
 // Which picture a public group's address serves, and how.
 const GROUP = 'did:plc:groupgroupgroupgroupgrou';

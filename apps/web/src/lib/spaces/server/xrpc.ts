@@ -1,6 +1,6 @@
 // One way to send an XRPC call and read its answer. A PDS's error message is
 // never kept, since it can carry what a user typed: callers match on the error's name.
-import { describeError, isGroupsError } from '@atmo-dev/contrail-groups/client';
+import { describeError, isGroupsError } from '@atmo-dev/groups';
 
 export type XrpcHandle = (pathname: string, init: RequestInit) => Promise<Response>;
 
@@ -22,7 +22,7 @@ const WORD = /^\w{1,64}$/;
 
 /** A failure as a log gives it: its kind, and for a call its name, status and the protocol's error
  *  name. Never a message, which can hold a DID, a space, a key or what someone typed. A space read
- *  (@atmo-dev/contrail-groups/client) fails as the package describes it. */
+ *  (@atmo-dev/groups) fails as the package describes it. */
 export function errorKind(e: unknown): string {
 	if (isGroupsError(e)) return describeError(e);
 	if (e instanceof XrpcError) {

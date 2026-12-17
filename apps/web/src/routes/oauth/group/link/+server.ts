@@ -1,5 +1,5 @@
 import { error, redirect } from '@sveltejs/kit';
-import { isGroupsError } from '@atmo-dev/contrail-groups/client';
+import { isGroupsError } from '@atmo-dev/groups';
 import { isDeclared, resolveGroup } from '#lib/groups/server/group.js';
 import { groups, hostBlocked } from '#lib/groups/server/groups.js';
 import { groupPath } from '#lib/groups/server/context.js';

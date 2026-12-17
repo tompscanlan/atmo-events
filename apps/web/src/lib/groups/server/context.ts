@@ -7,7 +7,7 @@ import { groupIndex, indexedRoles } from './projection';
 import { waitUntil } from 'cloudflare:workers';
 import { error } from '@sveltejs/kit';
 import type { OAuthSession } from '@atcute/oauth-node-client';
-import { isRefusal, type GroupAt } from '@atmo-dev/contrail-groups/client';
+import { isRefusal, type GroupAt } from '@atmo-dev/groups';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import {
 	ACTOR_GROUPS_NSID,

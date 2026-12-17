@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { error } from '@sveltejs/kit';
 import { TokenRefreshError } from '@atcute/oauth-node-client';
 import * as v from 'valibot';
-import { GroupsError } from '@atmo-dev/contrail-groups/client';
+import { GroupsError } from '@atmo-dev/groups';
 import { GroupEventRefused } from './server/group-events';
 
 const mocks = vi.hoisted(() => ({

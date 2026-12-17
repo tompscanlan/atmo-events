@@ -1,13 +1,5 @@
-import {
-	GroupsError,
-	isRefusal,
-	kemKey,
-	MEMBERSHIP_COLLECTION,
-	membershipRkey,
-	membersSpaceUri,
-	pdsOrigin,
-	type GroupAt
-} from '@atmo-dev/contrail-groups/client';
+import { GroupsError, isRefusal, kemKey, pdsOrigin, type GroupAt } from '@atmo-dev/groups';
+import { MEMBERSHIP_COLLECTION, membershipRkey, membersSpaceUri } from '@atmo-dev/groups/ids';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import { credentialSpaceReader, type SpaceHolder } from '#lib/spaces/server/space-read.js';
 import { groups } from './groups';

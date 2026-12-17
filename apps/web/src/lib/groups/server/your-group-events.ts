@@ -2,7 +2,7 @@
 // in the calendar space of each group their own PDS lists among the calendar spaces they have
 // written in. Use a single authorized Groups snapshot per group. A failed or slow group is left out independently of the others.
 
-import { parseSpaceUri } from '@atmo-dev/contrail-groups/client';
+import { parseSpaceUri } from '@atmo-dev/groups/ids';
 import type { FlatEventRecord } from '#lib/contrail.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import { groupIndex, readIndexedCalendar } from './projection';

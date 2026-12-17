@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
-import { policyJson } from '@atmo-dev/contrail-groups/client';
+import { policyJson } from '@atmo-dev/groups';
 import {
 	CALENDAR,
 	event,

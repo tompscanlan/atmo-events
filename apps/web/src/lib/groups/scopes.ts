@@ -17,10 +17,9 @@ import {
 	holdsSpace,
 	JOIN_REQUEST_SCOPE,
 	MY_GROUPS_SCOPE,
-	PARTICIPATE_SET_SCOPE,
-	GET_ACTOR_GROUPS,
-	GET_JOIN_REQUEST
-} from '@atmo-dev/contrail-groups/client';
+	PARTICIPATE_SET_SCOPE
+} from '@atmo-dev/groups';
+import { GET_ACTOR_GROUPS, GET_JOIN_REQUEST } from '@atmo-dev/groups/ids';
 import { GUEST_SCOPE, GUEST_SCOPES, holdsGuestGrant } from '../private-events/scopes.ts';
 import { CALENDAR_SPACE_TYPE } from './calendar.ts';
 import { GROUP_EVENT_COLLECTION, SELF_KEY } from './ids.ts';

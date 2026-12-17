@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createGroups, GroupsError } from '@atmo-dev/contrail-groups/client';
+import { createGroups, GroupsError } from '@atmo-dev/groups';
 import { OAuthResponseError, TokenRefreshError } from '@atcute/oauth-node-client';
 import {
 	hostLacksMethod,
@@ -83,7 +83,7 @@ describe('telling a refused session from an outage', () => {
 });
 
 describe('a host without a method of its own', () => {
-	/** What @atmo-dev/contrail-groups/client throws when the host answers its own `getActorGroups` so. */
+	/** What @atmo-dev/groups throws when the host answers its own `getActorGroups` so. */
 	function failureOf(answer: () => Response): Promise<unknown> {
 		const fetch = async (input: string | URL) =>
 			new URL(String(input)).pathname === '/xrpc/com.atproto.server.describeServer'

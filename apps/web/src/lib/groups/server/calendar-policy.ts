@@ -6,13 +6,8 @@
 // Writing an event there as the group takes a grant in that space's own policy, since the group
 // host counts a role record's `space:` permissions there only for labels (Policy::writes and
 // label_writes in its rbac.rs), though the spec counts them too.
-import {
-	holdsSpace,
-	mayRead,
-	type GroupPolicy,
-	ADMIN_ROLE,
-	MEMBER_ROLE
-} from '@atmo-dev/contrail-groups/client';
+import { holdsSpace, mayRead, type GroupPolicy } from '@atmo-dev/groups';
+import { ADMIN_ROLE, MEMBER_ROLE } from '@atmo-dev/groups/ids';
 import { CALENDAR_SPACE_TYPE, calendarSkeyOf } from '../calendar';
 import { GROUP_EVENT_COLLECTION, SELF_KEY } from '../ids';
 

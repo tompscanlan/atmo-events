@@ -5,12 +5,8 @@ import {
 	type GroupReadList,
 	type GroupsRuntime
 } from '@atmo-dev/contrail-groups';
-import {
-	type GroupAt,
-	metaSpaceUri,
-	membersSpaceUri,
-	GroupsError
-} from '@atmo-dev/contrail-groups/client';
+import { type GroupAt, GroupsError } from '@atmo-dev/groups';
+import { metaSpaceUri, membersSpaceUri } from '@atmo-dev/groups/ids';
 import { createSpacesWorker } from '@atmo-dev/contrail-spaces/worker';
 import { getDelegationToken, PdsRequestError } from '@atmo-dev/contrail-spaces/consumer';
 import { atprotoNetwork } from '#lib/atproto/network.js';

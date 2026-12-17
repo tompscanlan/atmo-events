@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 
-import { createSpaceRepo } from '@atmo-dev/contrail-groups/client';
+import { createSpaceRepo } from '@atmo-dev/groups/space';
 import { memoryKV } from './__fixtures__/kv';
 import {
 	CALENDAR,

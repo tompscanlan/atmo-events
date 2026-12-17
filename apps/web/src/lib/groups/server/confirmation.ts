@@ -3,13 +3,9 @@
 // confirmation says the member agrees to it, so it is written only after an act of theirs: joining
 // an open group here, or confirming on the group's page, as a member admitted later does.
 // Deleted when they leave (../members.remote.ts).
-import {
-	membersSpaceUri,
-	CONFIRMATION_COLLECTION,
-	SELF_KEY,
-	createSpaceRepo,
-	type GroupAt as HostedGroup
-} from '@atmo-dev/contrail-groups/client';
+import { type GroupAt as HostedGroup } from '@atmo-dev/groups';
+import { membersSpaceUri, CONFIRMATION_COLLECTION, SELF_KEY } from '@atmo-dev/groups/ids';
+import { createSpaceRepo } from '@atmo-dev/groups/space';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import { holdsConfirmationGrant } from '../scopes';
 import { groups } from './groups';

@@ -1,5 +1,5 @@
 // The names groups go by. Those the Atmosphere Groups spec gives (collections, space types, URIs)
-// come from the Contrail Groups client. The event collection and picture route belong to this site.
+// come from `@atmo-dev/groups`. The event collection and picture route belong to this site.
 export {
 	ATMOSPHERE_GROUPS_URL,
 	CONFIRMATION_COLLECTION,
@@ -9,8 +9,8 @@ export {
 	META_SPACE_TYPE,
 	metaSpaceUri,
 	SELF_KEY
-} from '@atmo-dev/contrail-groups/client';
-export type { JoinPolicy as GroupJoinPolicy } from '@atmo-dev/contrail-groups/client';
+} from '@atmo-dev/groups/ids';
+export type { JoinPolicy as GroupJoinPolicy } from '@atmo-dev/groups';
 
 /** A group's public events are ordinary events in its public repo. */
 export const GROUP_EVENT_COLLECTION = 'community.lexicon.calendar.event';

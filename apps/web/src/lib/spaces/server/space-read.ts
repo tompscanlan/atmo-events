@@ -13,11 +13,11 @@ import {
 	GroupsError,
 	isGroupsError,
 	originRefusal,
-	parseSpaceUri,
 	DEFAULT_ANSWER_LIMIT_BYTES,
-	type SpaceRecord,
 	type RefusalReason
-} from '@atmo-dev/contrail-groups/client';
+} from '@atmo-dev/groups';
+import { parseSpaceUri } from '@atmo-dev/groups/ids';
+import { type SpaceRecord } from '@atmo-dev/groups/space';
 import { fetchOtherServer, TIME_LIMIT_MS, timeLimitedNetwork } from './other-servers';
 import { xrpc, XrpcError, readUpTo, type XrpcHandle } from './xrpc';
 

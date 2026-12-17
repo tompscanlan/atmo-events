@@ -18,16 +18,16 @@ import {
 	type GroupAt,
 	parsePublishedPolicy,
 	type RefusalReason,
-	type SpaceRecord,
+	DEFAULT_ANSWER_LIMIT_BYTES,
+	DEFAULT_TIMEOUT_MS
+} from '@atmo-dev/groups';
+import {
 	isRecordKey,
 	parseSpaceRecordUri,
 	SPACE_POLICY_COLLECTION,
-	spaceRecordUri,
-	createSpaceRepo,
-	DEFAULT_ANSWER_LIMIT_BYTES,
-	DEFAULT_TIMEOUT_MS,
-	recordCid
-} from '@atmo-dev/contrail-groups/client';
+	spaceRecordUri
+} from '@atmo-dev/groups/ids';
+import { type SpaceRecord, createSpaceRepo, recordCid } from '@atmo-dev/groups/space';
 import type { FlatEventRecord } from '#lib/contrail.js';
 import { RSVP_COLLECTION, RSVP_STATUSES, type RsvpStatus } from '#lib/private-events/ids.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';

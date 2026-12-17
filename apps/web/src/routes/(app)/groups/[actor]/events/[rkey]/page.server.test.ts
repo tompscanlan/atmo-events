@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import { error } from '@sveltejs/kit';
 import { GUEST_SCOPE } from '#lib/private-events/scopes.js';
-import { GroupsError } from '@atmo-dev/contrail-groups/client';
+import { GroupsError } from '@atmo-dev/groups';
 
 const mocks = vi.hoisted(() => ({
 	groupView: vi.fn(),

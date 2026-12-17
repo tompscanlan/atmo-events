@@ -4,12 +4,7 @@
 import { afterAccepted, groupIndex } from './server/projection';
 import { isMember } from './server/group-reader';
 import { error } from '@sveltejs/kit';
-import {
-	isGroupsError,
-	isRefusal,
-	type GroupAt,
-	type RefusalReason
-} from '@atmo-dev/contrail-groups/client';
+import { isGroupsError, isRefusal, type GroupAt, type RefusalReason } from '@atmo-dev/groups';
 import { command, getRequestEvent } from '$app/server';
 import * as v from 'valibot';
 import { callerSession, type CallerSession } from '#lib/private-events/server/caller.js';

@@ -1,4 +1,4 @@
-import { isGroupsError, isRefusal } from '@atmo-dev/contrail-groups/client';
+import { isGroupsError, isRefusal } from '@atmo-dev/groups';
 export { isGroupsError, isRefusal };
 import {
 	OAuthResponseError,

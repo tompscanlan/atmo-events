@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { env, waitUntil } from 'cloudflare:workers';
 import { TokenRefreshError } from '@atcute/oauth-node-client';
-import { GroupsError } from '@atmo-dev/contrail-groups/client';
+import { GroupsError } from '@atmo-dev/groups';
 import { MEMBERS_ONLY_SCOPES } from '../scopes';
 
 const mocks = vi.hoisted(() => ({
@@ -50,7 +50,7 @@ vi.mock('./person', async (actual) => ({
 	isAmbiguousDenial: (await actual<typeof import('./person')>()).isAmbiguousDenial,
 	readMetaAsPerson: mocks.readMetaAsPerson
 }));
-// The person's own reads at the group's host, as @atmo-dev/contrail-groups/client makes them, each told who asks.
+// The person's own reads at the group's host, as @atmo-dev/groups makes them, each told who asks.
 vi.mock('./groups', async (actual) => {
 	const real = await actual<typeof import('./groups')>();
 	return {
@@ -83,7 +83,7 @@ import { PROFILE_FRESH_MS } from './declared';
 const GROUP = 'did:plc:group';
 const ALICE = 'did:plc:alice';
 
-/** What @atmo-dev/contrail-groups/client throws when a server refuses a read of a space, by the name the server
+/** What @atmo-dev/groups throws when a server refuses a read of a space, by the name the server
  *  answered with: a missing permission is one to ask again for; an app the space does not take,
  *  and any other name, is a refusal for its reason. */
 function denied(reason: string): GroupsError {
