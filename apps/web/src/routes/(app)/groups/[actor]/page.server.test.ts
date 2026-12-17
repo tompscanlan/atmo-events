@@ -341,6 +341,28 @@ describe("a group page's members-only events", () => {
 	});
 
 	it.each([
+		['missing', [], null],
+		['missing', [SUPPER], { events: [SUPPER] }],
+		['ready', [], { events: [], privacy: 'unknown', membersPartial: true }]
+	])('say nothing of a calendar not made: %s, with %j', async (state, events, shown) => {
+		viewing('atproto', {
+			member: true,
+			linked: { can: { turnOnMembersOnly: true, membersOnly: true } }
+		});
+		mocks.readCalendarSpace.mockResolvedValue({ state, posters: [] });
+		mocks.listMembersOnlyEvents.mockResolvedValue({
+			events,
+			cutOff: false,
+			membersPartial: true,
+			privacy: 'unknown'
+		});
+		const page = await load(request('', ALICE));
+		expect(page.calendar).toBe(state);
+		if (shown) expect(page.membersOnly).toMatchObject(shown);
+		else expect(page.membersOnly).toBeNull();
+	});
+
+	it.each([
 		["at a group host this site doesn't read from", MEMBER_SCOPE, null, null],
 		['whose sign-in cannot open them', 'atproto', PINNED, 'ask']
 	])('are none, unread, for a member %s', async (_, scope, pinned, access) => {

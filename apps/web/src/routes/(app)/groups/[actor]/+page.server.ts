@@ -311,7 +311,9 @@ export async function load({ params, locals, url, setHeaders }) {
 	]);
 	// Or one whose own server refused what their sign-in grants.
 	const forMembersOnly = needsGuest || slice === 'ungranted';
-	const membersOnly = slice === 'ungranted' ? null : slice;
+	// With no calendar made, there is nothing to say of one: not that it is empty, nor unchecked.
+	const noCalendar = calendar === 'missing' && slice !== 'ungranted' && !slice?.events.length;
+	const membersOnly = slice === 'ungranted' || noCalendar ? null : slice;
 	const access =
 		(group.askAccess || forMembersOnly) && person ? groupAccess(url, person.did) : null;
 	const link = url.searchParams.get('link');
