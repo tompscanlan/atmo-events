@@ -1,9 +1,22 @@
 import { env } from 'cloudflare:workers';
 import { describe, it, expect, vi } from 'vitest';
-import type { GroupsRuntime } from '@atmo-dev/contrail-groups';
-import { groupIndex, readIndexedCalendar, indexedRoles, indexedMeta } from './projection';
+import { createGroupsIndex, type GroupsRuntime } from '@atmo-dev/contrail-groups';
+import { createSqliteDatabase } from '@atmo-dev/contrail/sqlite';
+import {
+	groupIndex,
+	readIndexedCalendar,
+	indexedRoles,
+	indexedMeta,
+	ROSTER_MAX_AGE_MS
+} from './projection';
 import { calendarSpaceUri } from '../calendar';
 import { GROUP_EVENT_COLLECTION } from '../ids';
+
+// The real index, only watched: what the projection asks of it is what these tests read.
+vi.mock('@atmo-dev/contrail-groups', async (importActual) => {
+	const actual = await importActual<typeof import('@atmo-dev/contrail-groups')>();
+	return { ...actual, createGroupsIndex: vi.fn(actual.createGroupsIndex) };
+});
 
 const group = { did: 'did:plc:gggggggggggggggggggggggg', origin: 'https://groups.example' };
 const caller = { did: 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa', scope: 'atproto', handle: vi.fn() };
@@ -85,3 +98,27 @@ it.each([{ GROUPS: 'true' }, { GROUP_HOST_URL: 'https://preferred.example' }])(
 		}
 	}
 );
+
+describe('how long a removed member may still read', () => {
+	it('lets the index trust a synced roster for a minute, not its default five', () => {
+		const saved = {
+			GROUPS: env.GROUPS,
+			GROUPS_DB: env.GROUPS_DB,
+			SPACES_CREDENTIAL_ENCRYPTION_KEY: env.SPACES_CREDENTIAL_ENCRYPTION_KEY
+		};
+		try {
+			Object.assign(env, {
+				GROUPS: 'true',
+				GROUPS_DB: createSqliteDatabase(':memory:'),
+				SPACES_CREDENTIAL_ENCRYPTION_KEY: 'test'
+			});
+			groupIndex(group.origin);
+			expect(ROSTER_MAX_AGE_MS).toBe(60_000);
+			expect(createGroupsIndex).toHaveBeenCalledWith(
+				expect.objectContaining({ rosterMaxAgeMs: ROSTER_MAX_AGE_MS })
+			);
+		} finally {
+			Object.assign(env, saved);
+		}
+	});
+});

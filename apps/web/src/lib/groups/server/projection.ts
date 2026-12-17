@@ -25,11 +25,18 @@ import {
 } from '#lib/private-events/ids.js';
 import { groups } from './groups';
 
+/** How old the synced roster may be before a visitor's access is checked with their group host
+ *  again, which is also how long a member who was removed can still read what is stored here. The
+ *  library's default is five minutes. A minute costs a host exchange and a delegation from the
+ *  visitor's own server for each visitor who arrives after it, until one of them has refreshed the
+ *  roster, which is stored and shared; those who come after read locally. */
+export const ROSTER_MAX_AGE_MS = 60_000;
+
 // Group calendars and invitation calendars share a Space type but have different
 // policy authorities. Keep their databases, credentials and access hooks separate.
 function makeIndex(host: string) {
 	const database = 'GROUPS_DB';
-	const index = createGroupsIndex({ hosts: [host], database });
+	const index = createGroupsIndex({ hosts: [host], database, rosterMaxAgeMs: ROSTER_MAX_AGE_MS });
 	const endpoint = env.OAUTH_PUBLIC_URL || `http://127.0.0.1:${DEV_PORT}`;
 	const spaces = createSpacesWorker(
 		index.extend({
