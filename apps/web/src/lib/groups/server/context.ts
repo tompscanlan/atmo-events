@@ -2,6 +2,7 @@
 // a group. A visitor sees a group only through its declaration; a person the group host lets
 // read its meta space sees it with their own access; someone who linked it sees it as the
 // group does. Every refusal is the same 404.
+import { groupIndex, indexedRoles } from './projection';
 import { waitUntil } from 'cloudflare:workers';
 import { error } from '@sveltejs/kit';
 import type { OAuthSession } from '@atcute/oauth-node-client';
@@ -227,6 +228,8 @@ async function membershipOf(
 	group: GroupAt
 ): Promise<boolean | null | 'no-permission'> {
 	try {
+		const index = groupIndex(group.origin);
+		if (index) return !!(await indexedRoles(index, group, caller));
 		return await groups().person(caller).isMember(group);
 	} catch (e) {
 		if (isPermissionRefusal(e)) return 'no-permission';

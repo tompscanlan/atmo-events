@@ -24,32 +24,11 @@ import { ensureInit } from '#lib/contrail/index.js';
 import { ttlCache } from '#lib/groups/server/limits.js';
 import { errorKind } from '#lib/spaces/server/xrpc.js';
 import { parseSpaceUri } from '#lib/spaces/uri.js';
-import eventLexicon from '../../../../lexicons/pulled/community/lexicon/calendar/event.json';
-import rsvpLexicon from '../../../../lexicons/pulled/community/lexicon/calendar/rsvp.json';
-import addressLexicon from '../../../../lexicons/pulled/community/lexicon/location/address.json';
-import fsqLexicon from '../../../../lexicons/pulled/community/lexicon/location/fsq.json';
-import geoLexicon from '../../../../lexicons/pulled/community/lexicon/location/geo.json';
-import hthreeLexicon from '../../../../lexicons/pulled/community/lexicon/location/hthree.json';
+import { calendarLexicons } from './calendar-lexicons';
 import { DEV_PORT } from '#lib/atproto/settings.js';
 import { EVENT_COLLECTION, PRIVATE_CALENDAR_TYPE, RSVP_COLLECTION } from '../ids';
 import type { CallerSession } from './caller';
 import { eventForProjection } from './projection-record';
-
-/** The RSVP's subject. Not in lexicons/pulled, which only has what atmo's own codegen needs. */
-const strongRefLexicon = {
-	lexicon: 1,
-	id: 'com.atproto.repo.strongRef',
-	defs: {
-		main: {
-			type: 'object',
-			required: ['uri', 'cid'],
-			properties: {
-				uri: { type: 'string', format: 'at-uri' },
-				cid: { type: 'string', format: 'cid' }
-			}
-		}
-	}
-};
 
 const protocol = PUBLIC_PLC_URL ? { plcUrl: PUBLIC_PLC_URL } : {};
 
@@ -71,15 +50,7 @@ function makeWorker() {
 			},
 			validation: { verifyCid: true, strict: true }
 		},
-		lexicons: [
-			eventLexicon,
-			rsvpLexicon,
-			addressLexicon,
-			fsqLexicon,
-			geoLexicon,
-			hthreeLexicon,
-			strongRefLexicon
-		],
+		lexicons: calendarLexicons,
 		prepareRecord: { [EVENT_COLLECTION]: eventForProjection },
 		bindings: { database: 'SPACES_DB' },
 		service: {

@@ -1,6 +1,7 @@
 // A person's own membership: join, ask to join, cancel the request, leave. Each is
 // @atmo-dev/groups' `PersonClient`: it goes to the group's own host as the person, by service auth
 // their PDS signs for that host's checked DID and the exact method. The host decides every act.
+import { groupIndex } from './server/projection';
 import { error } from '@sveltejs/kit';
 import { isGroupsError, isRefusal, type GroupAt, type RefusalReason } from '@atmo-dev/groups';
 import { command, getRequestEvent } from '$app/server';
@@ -118,7 +119,10 @@ export const joinGroup = command(
 				.requestJoin(group, { ...(text ? { message: text } : {}), confirm: false })
 		);
 		const outcome = status === 'admitted' ? ('joined' as const) : ('pending' as const);
-		if (outcome === 'joined') await confirmMembership(caller, group);
+		if (outcome === 'joined') {
+			await groupIndex(group.origin)?.changed({ group: groupDid });
+			await confirmMembership(caller, group);
+		}
 		return { outcome };
 	}
 );
@@ -154,6 +158,11 @@ export const leave = command(v.object({ groupDid: didSchema }), async ({ groupDi
 	const { confirmationDeleted } = await atGroupsHost('leave', () =>
 		groups().person(caller).leaveGroup(group)
 	);
+	const index = groupIndex(group.origin);
+	if (index) {
+		await index.removed({ group: groupDid, userDid: caller.did });
+		await index.changed({ group: groupDid });
+	}
 	if (!confirmationDeleted) console.warn('[groups] a confirmation stays after a leave');
 	return { ok: true };
 });

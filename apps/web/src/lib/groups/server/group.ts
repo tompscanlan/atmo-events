@@ -2,6 +2,7 @@
 // host, findable by its declaration in the index, and described by its meta space, read here
 // through a link, with a person's own access, or, for a public group, as anyone. A copy of its
 // profile is cached for visitors, in a table of its own.
+import { groupIndex, indexedMeta } from './projection';
 import { env } from 'cloudflare:workers';
 import type { ActorIdentifier } from '@atcute/lexicons';
 import type { ResourceUri } from '@atcute/lexicons/syntax';
@@ -343,7 +344,10 @@ export async function readPublicMeta(
 	groupDid: string,
 	origin: string
 ): Promise<GroupMeta | 'closed'> {
-	const meta = await groups().readPublicMeta({ did: groupDid, origin });
+	const index = groupIndex(origin);
+	const meta = index
+		? await indexedMeta(index, groupDid)
+		: await groups().readPublicMeta({ did: groupDid, origin });
 	return meta === null ? 'closed' : shownMeta(meta);
 }
 

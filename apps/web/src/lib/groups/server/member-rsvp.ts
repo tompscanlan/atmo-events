@@ -6,6 +6,9 @@
 // (their existing answer's, else a fresh TID) and the subject (the event's URI and CID, read with
 // the member's own access, which also proves the host lets them see it, and for a member's event
 // only from a repo the calendar's authority lists as a writer).
+import type { GroupsRuntime } from '@atmo-dev/contrail-groups';
+import { GROUP_EVENT_COLLECTION } from '../ids';
+import { groupIndex, readIndexedCalendar, afterWithdrawal } from './projection';
 import * as TID from '@atcute/tid';
 import { type GroupAt, type SpaceReader, type SpaceWriter } from '@atmo-dev/groups';
 import { createSpaceRepo, recordCid, type SpaceRepo } from '@atmo-dev/contrail-groups/client';
@@ -17,6 +20,10 @@ import { holdsGuestGrant } from '#lib/private-events/scopes.js';
 import { calendarSpaceUri, membersOnlyEventUri } from '../calendar';
 import {
 	answeredEventUri,
+	indexedEvent,
+	calendarPrivacy,
+	indexedAnswers,
+	type OwnAnswer,
 	isKeptOut,
 	isUngranted,
 	readCalendarPrivacy,
@@ -203,6 +210,8 @@ export async function readMembersOnlyEventPage(
 	rkey: string,
 	author = group.did
 ): Promise<MembersOnlyEventPage | null> {
+	const index = groupIndex(group.origin);
+	if (index) return indexedPage(index, caller, group.did, rkey, author);
 	const reader = groups().person(caller).reader(group);
 	const space = calendarSpaceUri(group.did);
 	let writers: SpaceWriter[] | null;
@@ -309,7 +318,8 @@ export async function putMembersOnlyRsvp(
 	// Past the limit, every later save and Remove would be refused.
 	if (!theirs && own.total >= OWN_ANSWERS_LIMIT) throw new RsvpRefused('full');
 	const key = theirs?.key ?? TID.now();
-	const repo = createSpaceRepo(caller);
+	const writer = createSpaceRepo(caller);
+	const repo = groupIndex(group.origin)?.repo(writer) ?? writer;
 	const unchanged = theirs
 		? await standing(repo, space, eventUri, theirs).catch((e: unknown) => {
 				console.error(`[groups] a members-only RSVP unread before its save: ${errorKind(e)}`);
@@ -375,18 +385,77 @@ export async function deleteMembersOnlyRsvp(
 	let removed = 0;
 	const stopped = (refusal: RsvpRefused) =>
 		removed > 0 ? new RsvpRefused('partly-removed') : refusal;
-	for (const seen of found.recordsByEventUri.get(eventUri) ?? []) {
-		try {
-			const now = await standing(repo, space, eventUri, seen);
-			if (now === 'gone' || now === 'elsewhere') continue;
-			if (now === 'changed') throw stopped(new RsvpRefused('answer-changed'));
-			await repo.delete(space, RSVP_COLLECTION, seen.key);
-			removed++;
-		} catch (e) {
-			if (e instanceof RsvpRefused) throw e;
-			if (isGone(e)) continue;
-			console.error(`[groups] a members-only RSVP not deleted: ${errorKind(e)}`);
-			throw stopped(writeRefused(e));
+	try {
+		for (const seen of found.recordsByEventUri.get(eventUri) ?? []) {
+			try {
+				const now = await standing(repo, space, eventUri, seen);
+				if (now === 'gone' || now === 'elsewhere') continue;
+				if (now === 'changed') throw stopped(new RsvpRefused('answer-changed'));
+				await repo.delete(space, RSVP_COLLECTION, seen.key);
+				removed++;
+			} catch (e) {
+				if (e instanceof RsvpRefused) throw e;
+				if (isGone(e)) continue;
+				console.error(`[groups] a members-only RSVP not deleted: ${errorKind(e)}`);
+				throw stopped(writeRefused(e));
+			}
 		}
+	} finally {
+		if (removed)
+			await afterWithdrawal(groupDid, space, caller.did).catch(() =>
+				console.warn('[groups] RSVP withdrawn, calendar refresh failed')
+			);
 	}
+}
+
+/** The event and every answer are read under the same access decision. Recheck
+ * that revision after profile lookups before returning anything to the page. */
+async function indexedPage(
+	index: GroupsRuntime,
+	caller: CallerSession,
+	group: string,
+	rkey: string,
+	author: string
+): Promise<MembersOnlyEventPage | null> {
+	const space = calendarSpaceUri(group);
+	const userDid = caller.did;
+	const snapshot = await readIndexedCalendar(index, caller, group, space, [
+		{
+			collection: GROUP_EVENT_COLLECTION,
+			did: author,
+			pages: 10,
+			more: (records) => !records.some((row) => row.rkey === rkey)
+		},
+		{ collection: RSVP_COLLECTION, pages: 10 }
+	]);
+	if (!snapshot) return null;
+	const [events, answers] = snapshot.lists;
+	const record = events.records.find((row) => row.did === author && row.rkey === rkey);
+	if (!record && events.after) throw new Error('Group calendar exceeds the event read limit');
+	const event = record && indexedEvent(group, record);
+	if (!event) return null;
+	const latest =
+		indexedAnswers(space, answers.records, group).get(event.uri) ?? new Map<string, OwnAnswer>();
+	const own = latest.get(userDid);
+	const named = await attendeesOf(
+		new Map([...latest].map(([did, answer]) => [did, answer.status])),
+		author === group ? null : author
+	);
+	const check = await index.read({
+		userDid,
+		group,
+		space,
+		confirmRevision: snapshot.revision,
+		upkeep: false
+	});
+	if (!check.read) return null;
+
+	return {
+		event,
+		...named,
+		viewerStatus: own?.status ?? null,
+		viewerKey: own?.key ?? null,
+		privacy: calendarPrivacy(snapshot.view.target.published),
+		answersPartial: !!answers.after
+	};
 }

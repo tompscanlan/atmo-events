@@ -1,20 +1,19 @@
 // A member's own members-only events for Your events: those they have answered going or interested,
 // in the calendar space of each group their own PDS lists among the calendar spaces they have
-// written in, the group's own and those members posted there. Each is read with their own access
-// at the group's host, so the host still decides: their own answers from their repo there, and
-// the events from the host's listing of the calendar, or one by one from each author's repo
-// without it. One they were taken out of, or that is gone, is left out, and so is a member's
-// event in a repo the calendar's authority does not list as a writer there. Each group is read on
-// its own, and one that fails or is slow is left out alone. Nothing here is kept, and nothing
-// reaches the index.
+// written in. Use a single authorized Groups snapshot where configured.
+// Other hosts use live reads through the caller's own session. A failed
+// or slow group is left out independently of the others.
 import type { SpaceWriter } from '@atmo-dev/groups';
 import { parseSpaceRecordUri, parseSpaceUri } from '@atmo-dev/contrail-groups/client';
 import type { FlatEventRecord } from '#lib/contrail.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
-import type { RsvpStatus } from '#lib/private-events/ids.js';
+import { groupIndex, readIndexedCalendar } from './projection';
+import { RSVP_COLLECTION, type RsvpStatus } from '#lib/private-events/ids.js';
 import { CALENDAR_SPACE_TYPE, calendarSpaceUri } from '../calendar';
 import { GROUP_EVENT_COLLECTION, SELF_KEY } from '../ids';
 import {
+	indexedAnswers,
+	indexedEvent,
 	listCalendar,
 	listedEvents,
 	MEMBERS_ONLY_LIST_LIMIT,
@@ -74,9 +73,7 @@ async function inGroup(
 	// At a host this site does not ask, there is no event for anyone here, as on its page.
 	const origin = group ? groups().allowedOrigin(group.pds) : null;
 	if (!group || !origin) return NONE;
-	// One for the group, so its reads share one credential. A member taken out is refused it
-	// here, and this throws.
-	const reader = groups().person(caller).reader({ did: groupDid, origin });
+
 	/** Each with its page and the group's name. */
 	const named = async (events: FlatEventRecord[]): Promise<MyGroupEvent[]> => {
 		if (events.length === 0) return [];
@@ -92,6 +89,31 @@ async function inGroup(
 			group: { name }
 		}));
 	};
+	const index = groupIndex(origin);
+	if (index) {
+		const snapshot = await readIndexedCalendar(index, caller, groupDid, space, [
+			{ collection: GROUP_EVENT_COLLECTION, pages: 10 },
+			{ collection: RSVP_COLLECTION, did: caller.did, pages: 5 }
+		]);
+		if (!snapshot) return NONE;
+		const [events, answers] = snapshot.lists;
+		const latest = indexedAnswers(space, answers.records, groupDid);
+		const show = events.records.flatMap((row) => {
+			const event = indexedEvent(groupDid, row);
+			const own = event && latest.get(event.uri)?.get(caller.did);
+			return own && ANSWERS.includes(own.status) ? [event] : [];
+		});
+		const result = await named(show);
+		const checked = await index.read({
+			group: groupDid,
+			userDid: caller.did,
+			space,
+			confirmRevision: snapshot.revision,
+			upkeep: false
+		});
+		return checked.read ? { events: result, cutOff: !!(events.after || answers.after) } : NONE;
+	}
+	const reader = groups().person(caller).reader({ did: groupDid, origin });
 	// Each event they answered, by their newest answer to it, whichever app wrote it.
 	const own = await readOwnAnswers(reader, caller.did, space);
 	const answered = [...own.byEventUri]

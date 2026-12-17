@@ -92,6 +92,9 @@ declare global {
 			GROUPS?: string;
 			/** The group host people are pointed at to make a group; setting it turns groups on too. */
 			GROUP_HOST_URL?: string;
+			/** A separate private database for the preferred host's Groups projection. */
+			GROUPS_DB?: D1Database;
+			GROUPS_PROJECTION?: string;
 			/** Group hosts nothing is asked of, as origins split by commas or spaces. */
 			GROUP_HOSTS_BLOCKED?: string;
 			/** How many servers the groups list names; 50 unset. */

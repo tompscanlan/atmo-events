@@ -1,11 +1,12 @@
 // A group's members-only events, written as the group into its calendar space at its group host,
-// never into its public repo, so they never reach the index or a public URL. They go in the group's
+// never into its public repo, so they never reach the public index or a public URL. They go in the group's
 // calendar `self`, which atmo.garden shows too: turning them on uses it when the group has it, or
 // else makes it, under the policy in ./calendar-policy.ts, which also says when atmo may use it,
 // and which roles post there. The group's own records there are read
 // and written with its session, as the package
 // reads and writes an account's own records in spaces: no credential, and no MAC, since the host
 // answering is the one that keeps them.
+import { groupIndex } from './projection';
 import * as v from '@atcute/lexicons/validations';
 import {
 	parsePublishedPolicy,
@@ -60,8 +61,13 @@ export const groupClient = (writer: GroupWriter) =>
 	groups().group({ did: writer.did, handle: writer.handle }, { origin: writer.origin });
 
 /** The group's own records in its spaces, through its session. */
-const groupRepo = (writer: GroupWriter) =>
-	createSpaceRepo({ did: writer.did, handle: writer.handle }, { context: 'group-session' });
+const groupRepo = (writer: GroupWriter) => {
+	const repo = createSpaceRepo(
+		{ did: writer.did, handle: writer.handle },
+		{ context: 'group-session' }
+	);
+	return groupIndex(writer.origin)?.repo(repo) ?? repo;
+};
 
 /** A space the host says is not there. */
 const isSpaceNotFound = (e: unknown) => isRefusal(e, 'space-not-found');

@@ -1,9 +1,11 @@
-// A group as the signed-in person may see it, read with their own access by @atmo-dev/groups: their
+// A group as the signed-in person may see it, read with their own access: their
 // PDS signs a delegation for the group's space, and the group host, its authority, gives a
 // credential for it only to someone the space's policy lets read it. So a public group's meta
 // space is read by anyone whose PDS has spaces, and a private one, and the members space, by its
-// members alone. Each read goes to the group's host at the origin given, as already checked.
+// members alone. The preferred host can serve reads from the private Groups projection.
+import { groupIndex, indexedMeta, indexedRoles } from './projection';
 import {
+	GroupsError,
 	isGroupsError,
 	isRefusal,
 	parseMembership,
@@ -31,7 +33,11 @@ export async function readMetaAsPerson(
 	caller: CallerSession,
 	group: HostedGroup
 ): Promise<PersonalMeta> {
-	const meta = await groups().person(caller).readMeta(group);
+	const index = groupIndex(group.origin);
+	const meta = index
+		? await indexedMeta(index, group.did, caller)
+		: await groups().person(caller).readMeta(group);
+	if (!meta) throw new GroupsError('refused', 'No group metadata', { reason: 'space-not-found' });
 	return { ...shownMeta(meta), joinPolicy: meta.joinPolicy ?? 'approval' };
 }
 
@@ -54,6 +60,8 @@ export async function readRolesAsPerson(
 	caller: CallerSession,
 	group: HostedGroup
 ): Promise<string[] | null> {
+	const index = groupIndex(group.origin);
+	if (index) return indexedRoles(index, group, caller);
 	const found = await groups()
 		.person(caller)
 		.reader(group)

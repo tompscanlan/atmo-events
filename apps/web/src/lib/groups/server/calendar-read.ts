@@ -6,15 +6,17 @@
 // or a member's, read with a member's own access from a repo the space's authority lists as a
 // writer, never as the group.
 //
-// A member reads everyone's events and answers there in one listing at the group's host
+// Without the private Groups projection, a member reads everyone's events and answers there in one listing at the group's host
 // (`listCalendar`), which answers only someone the calendar's policy lets read it. That listing
 // is this group host's own method. The Atmosphere Groups spec reads a space from the authority's
 // list of writers and then each writer's repo, and that read is kept whole here: it runs when the
 // listing is not to be had (`isNoListing`), and never around a refusal.
 //
-// Only records of the event collection that are valid events are shown. Nothing is kept between
-// requests, and the index never learns of one. Each log names an operation, never a person, a
+// Only records of the event collection that are valid events are shown. The optional Groups database
+// holds private records separately from the public index. Each log names an operation, never a person, a
 // group or an event.
+import type { GroupRecord } from '@atmo-dev/contrail-groups';
+import { groupIndex, readIndexedCalendar } from './projection';
 import * as v from '@atcute/lexicons/validations';
 import {
 	isCid,
@@ -78,7 +80,7 @@ export function isKeptOut(e: unknown): boolean {
  *  read, which may; `unknown` when it could not be read. Only `private` is shown as members-only. */
 export type CalendarPrivacy = 'private' | 'public' | 'unknown';
 
-function calendarPrivacy(published: Record<string, unknown> | null): CalendarPrivacy {
+export function calendarPrivacy(published: unknown): CalendarPrivacy {
 	if (!published) return 'unknown';
 	const policy = parsePublishedPolicy(published);
 	return policy && !policy.publicRead ? 'private' : 'public';
@@ -497,6 +499,22 @@ export async function listMembersOnlyEvents(
 	group: GroupAt
 ): Promise<MembersOnlyList | null> {
 	const space = calendarSpaceUri(group.did);
+	if ('scope' in holder) {
+		const index = groupIndex(group.origin);
+		if (index) {
+			const snapshot = await readIndexedCalendar(index, holder, group.did, space, [
+				{ collection: GROUP_EVENT_COLLECTION, limit: 100, pages: MEMBERS_ONLY_LIST_LIMIT / 100 }
+			]);
+			if (!snapshot) return null;
+			const [list] = snapshot.lists;
+			return {
+				events: list.records.flatMap((row) => indexedEvent(group.did, row) ?? []),
+				cutOff: !!list.after,
+				membersPartial: false,
+				privacy: calendarPrivacy(snapshot.view.target.published)
+			};
+		}
+	}
 	const reads = calendarReads(holder, group, space);
 	// The policy, read beside the events. For a member, with a credential for the space, which the
 	// host gives by its whole rule for one (their roles, and the apps the space takes), where it
@@ -947,4 +965,37 @@ export function upcoming(events: FlatEventRecord[], now = Date.now()): FlatEvent
 	return events
 		.filter((event) => Date.parse(event.endsAt ?? event.startsAt) >= now)
 		.sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+}
+
+export function indexedEvent(group: string, row: GroupRecord) {
+	if (!row.cid || !row.value || typeof row.value !== 'object') return null;
+	return membersOnlyEvent(
+		group,
+		{
+			uri: row.uri,
+			rkey: row.rkey,
+			cid: row.cid,
+			collection: GROUP_EVENT_COLLECTION,
+			value: row.value as Record<string, unknown>
+		},
+		row.did
+	);
+}
+
+/** Pick the same answer as the live reader when several apps wrote one. */
+export function indexedAnswers(space: string, records: GroupRecord[], group: string) {
+	const latest = new Map<string, Map<string, OwnAnswer>>();
+	for (const row of records) {
+		if (row.did === group || !row.cid || !row.value || typeof row.value !== 'object') continue;
+		const value = row.value as Record<string, unknown>;
+		const uri = answeredEventUri(space, value.subject);
+		const parsed = validAnswer(value);
+		if (!parsed || !uri) continue;
+		const byWriter = latest.get(uri) ?? new Map<string, OwnAnswer>();
+		const next = { ...parsed, key: row.rkey, cid: row.cid };
+		const prior = byWriter.get(row.did);
+		if (!prior || newestFirst(next, prior) < 0) byWriter.set(row.did, next);
+		latest.set(uri, byWriter);
+	}
+	return latest;
 }
