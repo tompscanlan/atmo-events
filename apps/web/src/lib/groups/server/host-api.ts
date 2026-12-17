@@ -1,4 +1,4 @@
-// A group host as this site's pages ask it. The check of a host is @atmo-dev/groups': it must
+// A group host as this site's pages ask it. Contrail checks that the host can
 // describe itself (com.atproto.server.describeServer) with a DID that is its own, one whose
 // document names an `#atgrp` service at that same origin. Which hosts are asked at all is decided
 // first, before any request (`groups().allowedOrigin`, ./groups.ts). What is here is the site's

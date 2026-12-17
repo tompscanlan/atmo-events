@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
-import { GroupsError } from '@atmo-dev/groups';
+import { GroupsError } from '@atmo-dev/contrail-groups/client';
 
 const mocks = vi.hoisted(() => ({
 	getRequestEvent: vi.fn(),
@@ -27,7 +27,7 @@ vi.mock('#lib/private-events/server/caller.js', () => ({ callerSession: mocks.ca
 vi.mock('./server/context', () => ({
 	GROUP_NOT_FOUND: 'Group not found'
 }));
-// The person's acts at the group's host, as @atmo-dev/groups makes them, each told who acts.
+// The person's acts at the group's host, as @atmo-dev/contrail-groups/client makes them, each told who acts.
 vi.mock('./server/groups', async (importActual) => {
 	const real = await importActual<typeof import('./server/groups')>();
 	return {
@@ -38,8 +38,7 @@ vi.mock('./server/groups', async (importActual) => {
 				requestJoin: (group: unknown, options: unknown) =>
 					mocks.requestJoin(caller, group, options),
 				cancelJoinRequest: (group: unknown) => mocks.cancelJoinRequest(caller, group),
-				leaveGroup: (group: unknown) => mocks.leaveGroup(caller, group),
-				isMember: (group: unknown) => mocks.isMember(caller, group)
+				leaveGroup: (group: unknown) => mocks.leaveGroup(caller, group)
 			})
 		})
 	};
@@ -51,7 +50,7 @@ const GROUP = 'did:plc:group';
 const ALICE = 'did:plc:alice';
 const caller = { did: ALICE, scope: 'atproto', handle: vi.fn() };
 const AT_HOST = { did: GROUP, handle: null, pds: 'https://host.example' };
-/** The group as @atmo-dev/groups takes it: at the host it is at, so nothing is looked up. */
+/** The group as @atmo-dev/contrail-groups/client takes it: at the host it is at, so nothing is looked up. */
 const HOSTED = { did: GROUP, origin: 'https://host.example' };
 
 beforeEach(() => {
@@ -302,6 +301,7 @@ describe("a person's own membership", () => {
 		expect(mocks.callerSession).not.toHaveBeenCalled();
 	});
 });
+vi.mock('./server/group-reader', () => ({ isMember: mocks.isMember }));
 vi.mock('./server/projection', () => ({
 	groupIndex: () => ({ changed: vi.fn(), removed: vi.fn() })
 }));

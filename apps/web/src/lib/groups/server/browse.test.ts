@@ -37,7 +37,7 @@ vi.mock('./groups', async (actual) => {
 vi.mock('./sign-in', () => ({ linkedGroups: mocks.linkedGroups }));
 
 import { env } from 'cloudflare:workers';
-import { GroupsError } from '@atmo-dev/groups';
+import { GroupsError } from '@atmo-dev/contrail-groups/client';
 import {
 	browseDeclared,
 	browseLinked,

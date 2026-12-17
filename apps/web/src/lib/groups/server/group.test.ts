@@ -1,8 +1,8 @@
+import { testCredential } from '#lib/spaces/server/__fixtures__/credential.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import * as CID from '@atcute/cid';
-import { metaOf } from '@atmo-dev/groups';
-import { spaceRecordUri } from '@atmo-dev/contrail-groups/client';
+import { metaOf, spaceRecordUri } from '@atmo-dev/contrail-groups/client';
 import { fakeKemHost } from '#lib/spaces/server/__fixtures__/space-mac-host.js';
 import { isAuthRefused, isRoleRefused, isSpaceRefused, XrpcError, type XrpcHandle } from './xrpc';
 
@@ -242,7 +242,7 @@ describe('the declaration index', () => {
 	});
 });
 
-/** The about record as a page shows it: @atmo-dev/groups parses it, `shownMeta` shapes it. */
+/** The about record as a page shows it: @atmo-dev/contrail-groups/client parses it, `shownMeta` shapes it. */
 const parseGroupProfile = (about: unknown) =>
 	shownMeta(metaOf(GROUP, about as Record<string, unknown> | null, null, null)).profile;
 
@@ -461,7 +461,7 @@ describe('readPublicMeta', () => {
 			if (url.pathname === '/xrpc/com.atproto.space.authorizeSpaceSync') {
 				exchanges.push(JSON.parse(String(init?.body)));
 				if (refuse) return Response.json({ error: refuse }, { status: 400 });
-				return Response.json({ credential: 'credential' });
+				return Response.json({ credential: testCredential(init?.body) });
 			}
 			if (url.pathname === '/xrpc/com.atproto.space.getBlob') {
 				return new Response(BLOB);

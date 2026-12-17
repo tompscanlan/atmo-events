@@ -19,7 +19,7 @@ vi.mock('#lib/atproto/network.js', () => ({
 
 import { forgetGroups, groups, publicNamesNetwork } from './groups';
 
-/** How @atmo-dev/groups says a server is no group host this site asks. */
+/** How @atmo-dev/contrail-groups/client says a server is no group host this site asks. */
 const NOT_A_GROUP_HOST = { name: 'GroupsError', kind: 'not-a-group-host' };
 
 const HOST = 'https://host.example';

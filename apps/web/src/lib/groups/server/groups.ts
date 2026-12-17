@@ -1,5 +1,5 @@
-// This site's one instance of @atmo-dev/groups, which does the protocol work for Atmosphere Groups:
-// finding a group's host and checking it, a person's own acts there, and reads of group spaces.
+// This site's one instance of @atmo-dev/contrail-groups/client, which does the protocol work for Atmosphere Groups:
+// finding a group's host and checking it, a person's own acts there, and group administration.
 // What stays here is the site's own: which hosts are asked at all, the network it sends on, and
 // the lookups it shares with the OAuth library.
 import { env } from 'cloudflare:workers';
@@ -10,7 +10,7 @@ import {
 	type DidDocument,
 	type Groups,
 	type IdentityResolver
-} from '@atmo-dev/groups';
+} from '@atmo-dev/contrail-groups/client';
 import {
 	createDidDocumentResolver,
 	createHandleResolver,

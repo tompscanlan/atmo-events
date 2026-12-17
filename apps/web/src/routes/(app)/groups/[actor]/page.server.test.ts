@@ -51,7 +51,7 @@ import {
 	YOUR_GROUPS_SCOPE
 } from '#lib/groups/scopes.js';
 import { GUEST_SCOPE } from '#lib/private-events/scopes.js';
-import { GroupsError } from '@atmo-dev/groups';
+import { GroupsError } from '@atmo-dev/contrail-groups/client';
 import { load } from './+page.server';
 
 const GROUP = 'did:plc:group';

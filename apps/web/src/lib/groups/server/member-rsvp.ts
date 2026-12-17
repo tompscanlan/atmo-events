@@ -6,12 +6,18 @@
 // (their existing answer's, else a fresh TID) and the subject (the event's URI and CID, read with
 // the member's own access, which also proves the host lets them see it, and for a member's event
 // only from a repo the calendar's authority lists as a writer).
+import type { SpaceReader, SpaceWriter } from '#lib/spaces/server/space-read.js';
+import { groupReader } from './group-reader';
 import type { GroupsRuntime } from '@atmo-dev/contrail-groups';
 import { GROUP_EVENT_COLLECTION } from '../ids';
 import { groupIndex, readIndexedCalendar } from './projection';
 import * as TID from '@atcute/tid';
-import { type GroupAt, type SpaceReader, type SpaceWriter } from '@atmo-dev/groups';
-import { createSpaceRepo, recordCid, type SpaceRepo } from '@atmo-dev/contrail-groups/client';
+import {
+	type GroupAt,
+	createSpaceRepo,
+	recordCid,
+	type SpaceRepo
+} from '@atmo-dev/contrail-groups/client';
 import { buildAttendee, type AttendeeInfo, type FlatEventRecord } from '#lib/contrail.js';
 import { namePeople, type Person } from '#lib/private-events/server/events.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
@@ -230,7 +236,7 @@ export async function putMembersOnlyRsvp(
 	const space = calendarSpaceUri(groupDid);
 	// At a host this site does not ask: there is no event there for it to answer.
 	if (!group) throw new RsvpRefused('no-event');
-	const reader = groups().person(caller).reader(group);
+	const reader = groupReader(caller, group);
 	const unread = (e: unknown): never => {
 		if (e instanceof NotThere) throw new RsvpRefused('no-event');
 		if (isUngranted(e)) throw new RsvpRefused('no-grant');

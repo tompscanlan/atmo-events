@@ -1,6 +1,5 @@
-import { GroupsError as WriteError } from '@atmo-dev/contrail-groups/client';
 import { describe, expect, it, vi } from 'vitest';
-import { createGroups, GroupsError } from '@atmo-dev/groups';
+import { createGroups, GroupsError } from '@atmo-dev/contrail-groups/client';
 import { OAuthResponseError, TokenRefreshError } from '@atcute/oauth-node-client';
 import {
 	hostLacksMethod,
@@ -84,7 +83,7 @@ describe('telling a refused session from an outage', () => {
 });
 
 describe('a host without a method of its own', () => {
-	/** What @atmo-dev/groups throws when the host answers its own `getActorGroups` so. */
+	/** What @atmo-dev/contrail-groups/client throws when the host answers its own `getActorGroups` so. */
 	function failureOf(answer: () => Response): Promise<unknown> {
 		const fetch = async (input: string | URL) =>
 			new URL(String(input)).pathname === '/xrpc/com.atproto.server.describeServer'
@@ -122,10 +121,8 @@ describe('a host without a method of its own', () => {
 	});
 });
 
-it('recognizes permission refusals from both the live reader and the Contrail writer', () => {
-	for (const Failure of [GroupsError, WriteError]) {
-		const denied = new Failure('refused', 'denied', { reason: 'no-permission' });
-		expect(isRoleRefused(denied)).toBe(true);
-		expect(isLinkBroken(denied)).toBe(false);
-	}
+it('recognizes a role refusal without disconnecting the link', () => {
+	const denied = new GroupsError('refused', 'denied', { reason: 'no-permission' });
+	expect(isRoleRefused(denied)).toBe(true);
+	expect(isLinkBroken(denied)).toBe(false);
 });

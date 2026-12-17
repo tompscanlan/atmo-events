@@ -1,9 +1,15 @@
-// A person's own membership: join, ask to join, cancel the request, leave. Each is
-// @atmo-dev/groups' `PersonClient`: it goes to the group's own host as the person, by service auth
+// A person's own membership: join, ask to join, cancel the request, leave. Contrail sends
+// each request to the group's own host as the person, by service auth
 // their PDS signs for that host's checked DID and the exact method. The host decides every act.
 import { groupIndex } from './server/projection';
+import { isMember } from './server/group-reader';
 import { error } from '@sveltejs/kit';
-import { isGroupsError, isRefusal, type GroupAt, type RefusalReason } from '@atmo-dev/groups';
+import {
+	isGroupsError,
+	isRefusal,
+	type GroupAt,
+	type RefusalReason
+} from '@atmo-dev/contrail-groups/client';
 import { command, getRequestEvent } from '$app/server';
 import * as v from 'valibot';
 import { callerSession, type CallerSession } from '#lib/private-events/server/caller.js';
@@ -139,7 +145,7 @@ export const cancelJoin = command(v.object({ groupDid: didSchema }), async ({ gr
 		client.cancelJoinRequest(group)
 	);
 	if (cancelled === 'not-waiting') {
-		const member = await client.isMember(group).catch((e) => {
+		const member = await isMember(caller, group).catch((e) => {
 			console.warn(`[groups] a membership unread after a cancel: ${errorKind(e)}`);
 			return null;
 		});
@@ -173,9 +179,7 @@ const NOT_A_MEMBER = 'The group host does not count you a member of this group.'
  *  own repo. */
 export const confirmMember = command(v.object({ groupDid: didSchema }), async ({ groupDid }) => {
 	const { caller, group } = await personIn(groupDid);
-	const member = await atGroupsHost('confirm: membership', () =>
-		groups().person(caller).isMember(group)
-	);
+	const member = await atGroupsHost('confirm: membership', () => isMember(caller, group));
 	if (!member) error(409, NOT_A_MEMBER);
 	// Written through their own server, so a failure there is named as theirs, not the host's.
 	const written = await atGroupsHost('confirm', () => writeConfirmation(caller, group));

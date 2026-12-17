@@ -3,7 +3,13 @@
 // confirmation says the member agrees to it, so it is written only after an act of theirs: joining
 // an open group here, or confirming on the group's page, as a member admitted later does.
 // Deleted when they leave (../members.remote.ts).
-import type { GroupAt as HostedGroup } from '@atmo-dev/groups';
+import {
+	membersSpaceUri,
+	CONFIRMATION_COLLECTION,
+	SELF_KEY,
+	createSpaceRepo,
+	type GroupAt as HostedGroup
+} from '@atmo-dev/contrail-groups/client';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import { holdsConfirmationGrant } from '../scopes';
 import { groups } from './groups';
@@ -29,4 +35,12 @@ export async function confirmMembership(member: CallerSession, group: HostedGrou
 	} catch (e) {
 		console.warn(`[groups] a confirmation not written: ${errorKind(e)}`);
 	}
+}
+
+export async function hasConfirmation(member: CallerSession, group: HostedGroup) {
+	return !!(await createSpaceRepo(member).get(
+		membersSpaceUri(group.did),
+		CONFIRMATION_COLLECTION,
+		SELF_KEY
+	));
 }

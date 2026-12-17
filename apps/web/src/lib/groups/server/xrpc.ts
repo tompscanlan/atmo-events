@@ -1,11 +1,5 @@
-// Live reads and Contrail writes each have their own GroupsError constructor.
-// Accept both at the boundary so a refusal stays a refusal during the migration.
-import {
-	isGroupsError as isReadError,
-	type GroupsError,
-	type RefusalReason
-} from '@atmo-dev/groups';
-import { isGroupsError as isWriteError } from '@atmo-dev/contrail-groups/client';
+import { isGroupsError, isRefusal } from '@atmo-dev/contrail-groups/client';
+export { isGroupsError, isRefusal };
 import {
 	OAuthResponseError,
 	TokenInvalidError,
@@ -85,12 +79,4 @@ export function hostLacksMethod(e: unknown): boolean {
 	if (!isGroupsError(e) || e.source !== 'host') return false;
 	if (e.status === 501 || e.error === 'MethodNotImplemented') return true;
 	return e.status === 404 && (e.error === undefined || e.error === 'XRPCNotSupported');
-}
-
-export function isGroupsError(e: unknown, kind?: GroupsError['kind']): e is GroupsError {
-	return isReadError(e, kind) || isWriteError(e, kind);
-}
-
-export function isRefusal(e: unknown, reason?: RefusalReason): e is GroupsError {
-	return isGroupsError(e, 'refused') && (reason === undefined || e.reason === reason);
 }

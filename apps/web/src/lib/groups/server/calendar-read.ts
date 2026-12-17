@@ -9,6 +9,7 @@
 // Only records of the event collection that are valid events are shown. The Groups database
 // holds private records separately from the public index. Each log names an operation, never a person, a
 // group or an event.
+import type { SpaceReader, SpaceWriter } from '#lib/spaces/server/space-read.js';
 import type { GroupRecord } from '@atmo-dev/contrail-groups';
 import { groupIndex, readIndexedCalendar } from './projection';
 import * as v from '@atcute/lexicons/validations';
@@ -17,11 +18,7 @@ import {
 	type GroupAt,
 	parsePublishedPolicy,
 	type RefusalReason,
-	type SpaceReader,
 	type SpaceRecord,
-	type SpaceWriter
-} from '@atmo-dev/groups';
-import {
 	isRecordKey,
 	parseSpaceRecordUri,
 	SPACE_POLICY_COLLECTION,

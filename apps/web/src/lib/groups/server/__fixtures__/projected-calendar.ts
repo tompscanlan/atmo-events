@@ -1,4 +1,4 @@
-﻿import { recordCid } from '@atmo-dev/contrail-groups/client';
+import { recordCid } from '@atmo-dev/contrail-groups/client';
 import type { GroupReadList } from '@atmo-dev/contrail-groups';
 import { GROUP, CALENDAR, type fakeCalendar } from './group-calendar';
 /** Simulate the authorized lists at the index boundary, retaining the real PDS write fixture. */

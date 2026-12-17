@@ -193,7 +193,7 @@ describe("a person's group permissions, as asked", () => {
 		]);
 		expect(JOIN_SCOPES).toEqual([...PARTICIPATE_SCOPES, GUEST_SCOPE]);
 		// A granted scope that still names the set is read as the grants the set lists
-		// (@atmo-dev/groups), though a PDS hands it back expanded.
+		// (@atmo-dev/contrail-groups/client), though a PDS hands it back expanded.
 		expect(holdsParticipate(['atproto', ...PARTICIPATE_SCOPES].join(' '))).toBe(true);
 	});
 

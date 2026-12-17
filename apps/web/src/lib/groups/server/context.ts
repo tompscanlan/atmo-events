@@ -2,11 +2,12 @@
 // a group. A visitor sees a group only through its declaration; a person the group host lets
 // read its meta space sees it with their own access; someone who linked it sees it as the
 // group does. Every refusal is the same 404.
+import { hasConfirmation } from './confirmation';
 import { groupIndex, indexedRoles } from './projection';
 import { waitUntil } from 'cloudflare:workers';
 import { error } from '@sveltejs/kit';
 import type { OAuthSession } from '@atcute/oauth-node-client';
-import { isRefusal, type GroupAt } from '@atmo-dev/groups';
+import { isRefusal, type GroupAt } from '@atmo-dev/contrail-groups/client';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import {
 	ACTOR_GROUPS_NSID,
@@ -254,13 +255,10 @@ interface PersonalRead {
 
 /** A member's own confirmation, read so the page can offer to save it. */
 async function ownConfirmation(caller: CallerSession, group: GroupAt): Promise<boolean | null> {
-	return groups()
-		.person(caller)
-		.hasConfirmation(group)
-		.catch((e) => {
-			console.warn(`[groups] a confirmation could not be read: ${errorKind(e)}`);
-			return null;
-		});
+	return hasConfirmation(caller, group).catch((e) => {
+		console.warn(`[groups] a confirmation could not be read: ${errorKind(e)}`);
+		return null;
+	});
 }
 
 /** Whether someone who is not a member has a request waiting, by the host's own

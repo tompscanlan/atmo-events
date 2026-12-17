@@ -2,12 +2,23 @@
 // host, findable by its declaration in the index, and described by its meta space, read here
 // through a link, with a person's own access, or, for a public group, as anyone. A copy of its
 // profile is cached for visitors, in a table of its own.
+import {
+	metaOf,
+	createSpaceRepo,
+	ABOUT_COLLECTION,
+	CONFIG_COLLECTION,
+	SPACE_POLICY_COLLECTION,
+	GroupsError,
+	isGroupsError,
+	isRefusal,
+	type GroupMeta as HostedMeta
+} from '@atmo-dev/contrail-groups/client';
+import { groupReader } from './group-reader';
 import { groupIndex, indexedMeta } from './projection';
 import { env } from 'cloudflare:workers';
 import type { ActorIdentifier } from '@atcute/lexicons';
 import type { ResourceUri } from '@atcute/lexicons/syntax';
 import type { OAuthSession } from '@atcute/oauth-node-client';
-import { isGroupsError, isRefusal, type GroupMeta as HostedMeta } from '@atmo-dev/groups';
 import { createActorResolver } from '@svelte-atproto/oauth/network';
 import { fetchOtherServer } from '#lib/spaces/server/other-servers.js';
 import { isPictureCid } from '#lib/private-events/pictures.js';
@@ -299,7 +310,7 @@ export interface LinkedMeta extends GroupMeta {
 	joinPolicy: GroupJoinPolicy | null;
 }
 
-/** A group's meta space as @atmo-dev/groups read it, as this site shows it: no profile without a
+/** A group's meta space as @atmo-dev/contrail-groups/client read it, as this site shows it: no profile without a
  *  name, which the about record requires; a picture only when its CID is one this site serves. */
 export function shownMeta(meta: HostedMeta): GroupMeta {
 	const { name, description, website, avatar } = meta;
@@ -329,7 +340,17 @@ export async function readLinkedMeta(
 	groupDid: string,
 	origin: string
 ): Promise<LinkedMeta> {
-	const meta = await groups().group({ did: groupDid, handle }, { origin }).readMeta();
+	if (!groups().allowedOrigin(origin))
+		throw new GroupsError('not-a-group-host', 'Blocked group host');
+	const repo = createSpaceRepo({ did: groupDid, handle }, { context: 'group-session' });
+	const read = async (collection: string) =>
+		(await repo.get(metaSpaceUri(groupDid), collection, SELF_KEY))?.value;
+	const [about, config, policy] = await Promise.all([
+		read(ABOUT_COLLECTION),
+		read(CONFIG_COLLECTION),
+		read(SPACE_POLICY_COLLECTION)
+	]);
+	const meta = metaOf(groupDid, about, config, policy);
 	return { ...shownMeta(meta), joinPolicy: meta.joinPolicy };
 }
 
@@ -363,9 +384,10 @@ export async function readPublicPicture(
 	cid: string
 ): Promise<Uint8Array<ArrayBuffer> | null | 'closed'> {
 	try {
-		return await groups()
-			.publicReader({ did: groupDid, origin })
-			.blob({ space: metaSpaceUri(groupDid), repo: groupDid, cid }, GROUP_PICTURE_BYTES);
+		return await groupReader(null, { did: groupDid, origin }).blob(
+			{ space: metaSpaceUri(groupDid), repo: groupDid, cid },
+			GROUP_PICTURE_BYTES
+		);
 	} catch (e) {
 		if (closedToAnyone(e)) return 'closed';
 		if (isGroupsError(e, 'too-large')) return null;

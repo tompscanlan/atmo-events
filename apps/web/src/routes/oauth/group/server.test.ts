@@ -26,7 +26,7 @@ vi.mock('#lib/groups/server/sign-in.js', () => ({
 	hasGroupSession: mocks.hasGroupSession
 }));
 
-import { GroupsError } from '@atmo-dev/groups';
+import { GroupsError } from '@atmo-dev/contrail-groups/client';
 import { POST } from './link/+server';
 import { GET } from './callback/+server';
 

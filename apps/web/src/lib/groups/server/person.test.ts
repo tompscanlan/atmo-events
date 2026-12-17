@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GroupsError, type GroupMeta } from '@atmo-dev/groups';
+import { GroupsError, type GroupMeta } from '@atmo-dev/contrail-groups/client';
 
 const mocks = vi.hoisted(() => ({ readMeta: vi.fn(), roles: vi.fn() }));
 vi.mock('./projection', () => ({

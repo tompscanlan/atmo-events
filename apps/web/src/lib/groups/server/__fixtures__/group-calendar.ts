@@ -1,9 +1,10 @@
 // A group's calendar space at its group host, for tests, at the HTTP level, so the reads and writes
-// @atmo-dev/groups makes are the ones checked: the group's session, which reads and writes its own
+// @atmo-dev/contrail-groups/client makes are the ones checked: the group's session, which reads and writes its own
 // records as the group; a member's session at their own PDS, which signs their delegations and
 // writes their own records; and the host's credential and the reads made with it, which a test
 // routes its network through. The host gives a credential only to a holder the test lets read,
 // and answers its own listing of the calendar (`org.atgrp.internal.listSpaceRecords`) only to one.
+import { testCredential } from '#lib/spaces/server/__fixtures__/credential.js';
 import { recordCid } from '@atmo-dev/contrail-groups/client';
 import { fakeKemHost } from '#lib/spaces/server/__fixtures__/space-mac-host.js';
 import { GROUP_META_READ_SCOPE, MEMBERS_ONLY_SCOPES } from '../../scopes';
@@ -312,7 +313,7 @@ export function fakeCalendar() {
 			const who = String(delegationToken).replace('delegation:', '');
 			if (space !== MEMBERS && !spaceAt(space)) return fail(400, 'SpaceNotFound');
 			if (!mayRead(who, space)) return fail(403, 'NotAuthorized');
-			return Response.json({ credential: `credential:${who}` });
+			return Response.json({ credential: testCredential(init?.body) });
 		}
 		const q = url.searchParams;
 		if (url.pathname.endsWith('describeServer')) return Response.json({ did: HOST_DID });

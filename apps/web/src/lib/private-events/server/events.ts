@@ -17,7 +17,7 @@ import { actorToDid } from '#lib/actor.js';
 import { listedCalendarKind } from '#lib/groups/server/listed-calendar.js';
 import { myGroupEvents } from '#lib/groups/server/your-group-events.js';
 import { timeLimitedNetwork } from '#lib/spaces/server/other-servers.js';
-import { isGroupsError } from '@atmo-dev/groups/space';
+import { isGroupsError } from '@atmo-dev/contrail-groups/client';
 import {
 	credentialSpaceReader,
 	isSpaceAccessDenied,

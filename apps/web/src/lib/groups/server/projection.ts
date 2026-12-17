@@ -1,12 +1,16 @@
-﻿import { env, waitUntil } from 'cloudflare:workers';
+import { env, waitUntil } from 'cloudflare:workers';
 import { PUBLIC_PLC_URL } from '$app/env/public';
 import {
 	createGroupsIndex,
 	type GroupReadList,
 	type GroupsRuntime
 } from '@atmo-dev/contrail-groups';
-import { type GroupAt, metaSpaceUri, membersSpaceUri } from '@atmo-dev/contrail-groups/client';
-import { GroupsError } from '@atmo-dev/groups';
+import {
+	type GroupAt,
+	metaSpaceUri,
+	membersSpaceUri,
+	GroupsError
+} from '@atmo-dev/contrail-groups/client';
 import { createSpacesWorker } from '@atmo-dev/contrail-spaces/worker';
 import { getDelegationToken } from '@atmo-dev/contrail-spaces/consumer';
 import { atprotoNetwork } from '#lib/atproto/network.js';

@@ -10,7 +10,7 @@ export {
 	metaSpaceUri,
 	SELF_KEY
 } from '@atmo-dev/contrail-groups/client';
-export type { JoinPolicy as GroupJoinPolicy } from '@atmo-dev/groups';
+export type { JoinPolicy as GroupJoinPolicy } from '@atmo-dev/contrail-groups/client';
 
 /** A group's public events are ordinary events in its public repo. */
 export const GROUP_EVENT_COLLECTION = 'community.lexicon.calendar.event';

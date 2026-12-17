@@ -9,7 +9,7 @@ import {
 	isGroupsError,
 	isRefusal,
 	type GroupAt as HostedGroup
-} from '@atmo-dev/groups';
+} from '@atmo-dev/contrail-groups/client';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import type { GroupJoinPolicy } from '../ids';
 import { shownMeta, type GroupMeta } from './group';
