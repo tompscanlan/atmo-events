@@ -903,6 +903,20 @@ describe('groupView for a person with their own group permissions', () => {
 		expect(warned).toHaveBeenCalledOnce();
 	});
 
+	it.each([
+		[['admin', 'member'], true, true],
+		[['member'], true, false],
+		// A member whose record names no role is one still.
+		[[], true, false],
+		[false, false, false]
+	])(
+		'tells an admin from a member by the roles the host keeps: %j',
+		async (roles, member, admin) => {
+			mocks.isMember.mockResolvedValue(roles);
+			expect(await groupView(GROUP, ALICE, person())).toMatchObject({ member, admin });
+		}
+	);
+
 	it('reads no confirmation for a member whose sign-in cannot write it', async () => {
 		mocks.isMember.mockResolvedValue(true);
 		const scope = PARTICIPATE.split(' ')
@@ -1178,8 +1192,10 @@ describe('groupView for a person with their own group permissions', () => {
 
 vi.mock('./projection', () => ({
 	groupIndex: (origin: string) => origin,
-	indexedRoles: async (_: string, group: unknown, caller: unknown) =>
-		(await mocks.isMember(caller, group)) ? ['member'] : null
+	indexedRoles: async (_: string, group: unknown, caller: unknown) => {
+		const answer = await mocks.isMember(caller, group);
+		return Array.isArray(answer) ? answer : answer ? ['member'] : null;
+	}
 }));
 
 vi.mock('./confirmation', () => ({ hasConfirmation: mocks.hasConfirmation }));

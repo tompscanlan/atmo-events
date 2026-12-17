@@ -8,6 +8,7 @@ import { waitUntil } from 'cloudflare:workers';
 import { error } from '@sveltejs/kit';
 import type { OAuthSession } from '@atcute/oauth-node-client';
 import { isRefusal, type GroupAt } from '@atmo-dev/groups';
+import { ADMIN_ROLE } from '@atmo-dev/groups/ids';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import {
 	ACTOR_GROUPS_NSID,
@@ -104,6 +105,8 @@ export interface GroupView {
 	unchecked: boolean;
 	/** Whether the host's records count the caller a member; null when they could not be read. */
 	member: boolean | null;
+	/** Whether the roles they hold there include the admin one. */
+	admin: boolean;
 	/** For a member whose sign-in may write it: whether their own confirmation is there. Null for
 	 *  anyone else, and when it could not be read. */
 	confirmed: boolean | null;
@@ -221,16 +224,16 @@ async function knowsGroup(
 	return listed === true || listed === null;
 }
 
-/** Whether the person is a member. An ambiguous refusal of the members space is settled by the
- *  host's own list of their groups, so a brief failure never shows a member a Join button: null,
- *  could not tell, unless the list says they are not in it. */
+/** The roles the person holds, or false for someone who is not a member. An ambiguous refusal of
+ *  the members space is settled by the host's own list of their groups, so a brief failure never
+ *  shows a member a Join button: null, could not tell, unless the list says they are not in it. */
 async function membershipOf(
 	caller: CallerSession,
 	group: GroupAt
-): Promise<boolean | null | 'no-permission'> {
+): Promise<string[] | false | null | 'no-permission'> {
 	try {
 		const index = groupIndex(group.origin);
-		return !!(await indexedRoles(index, group, caller));
+		return (await indexedRoles(index, group, caller)) ?? false;
 	} catch (e) {
 		if (isPermissionRefusal(e)) return 'no-permission';
 		if (isAmbiguousDenial(e)) {
@@ -244,6 +247,7 @@ async function membershipOf(
 interface PersonalRead {
 	meta: PersonalMeta | null;
 	member: boolean | null;
+	admin: boolean;
 	confirmed: boolean | null;
 	/** Their PDS or the host refused the permission or the app, not the person: they are asked to
 	 *  allow atmo again. */
@@ -297,6 +301,7 @@ async function personalRead(
 			return {
 				meta: null,
 				member: null,
+				admin: false,
 				confirmed: null,
 				refused: isPermissionRefusal(e),
 				unsure
@@ -306,13 +311,15 @@ async function personalRead(
 		return {
 			meta: null,
 			member: null,
+			admin: false,
 			confirmed: null,
 			refused: false,
 			unsure: true
 		};
 	}
 	const membership = await membershipOf(caller, group);
-	const member = membership === 'no-permission' ? null : membership;
+	const roles = Array.isArray(membership) ? membership : null;
+	const member = roles ? true : membership === false ? false : null;
 	const confirmed =
 		member && holdsConfirmationGrant(caller.scope, 'create', groupDid)
 			? await ownConfirmation(caller, group)
@@ -320,6 +327,7 @@ async function personalRead(
 	return {
 		meta,
 		member,
+		admin: roles?.includes(ADMIN_ROLE) ?? false,
 		confirmed,
 		refused: membership === 'no-permission',
 		unsure: false
@@ -416,6 +424,7 @@ export async function groupView(
 	let personal: PersonalRead = {
 		meta: null,
 		member: null,
+		admin: false,
 		confirmed: null,
 		refused: false,
 		unsure: false
@@ -482,6 +491,7 @@ export async function groupView(
 		personal: personal.meta,
 		unchecked: personal.unsure,
 		member: personal.member,
+		admin: personal.admin,
 		confirmed: personal.confirmed,
 		requested,
 		askAccess:

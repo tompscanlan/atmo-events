@@ -356,7 +356,9 @@
 						<!-- Said once: a line below already says so after a join, or a cancel that found
 						     them let in. -->
 						{#if !note}
-							<p class="text-base-700 dark:text-base-300 text-sm" role="status">You're a member.</p>
+							<p class="text-base-700 dark:text-base-300 text-sm" role="status">
+								{group.admin ? "You're an admin of this group." : "You're a member."}
+							</p>
 						{/if}
 						<!-- The membership note in their own account, which atmo could not save for them. -->
 						{#if group.confirmed === false}

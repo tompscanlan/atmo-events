@@ -581,6 +581,14 @@ describe("a person's own membership", () => {
 		expect(member.leave).toHaveBeenCalledWith({ groupDid: GROUP });
 	});
 
+	it('says an admin is one, rather than only a member', async () => {
+		const data = personPage({ joinPolicy: 'open' }, true);
+		render(GroupPage, { data: { ...data, group: { ...data.group, admin: true } } as never });
+		const membership = page.getByRole('region', { name: 'Membership' });
+		await expect.element(membership).toHaveTextContent("You're an admin of this group.");
+		expect(shown()).not.toContain("You're a member.");
+	});
+
 	it('offers a member whose account does not show it to save it there, beside saying so', async () => {
 		member.confirmMember.mockResolvedValue({ ok: true });
 		const data = personPage({ joinPolicy: 'approval' }, true);
