@@ -100,10 +100,6 @@ export function groupIndex(origin: string): GroupsRuntime {
 	return cached.index.integrated(env as never, background);
 }
 
-/** The caller's delegations for the index, and whether their own server last refused to sign one
- *  by saying the space is not there. It says so for a space it will not sign for, and also when it
- *  could not reach the group's host: the index counts any refusal there as one to sign in again
- *  for, which would tell someone who is merely not let in to allow atmo again. */
 /** Tells the index of a change its host or the person's own server already took, which stands
  *  whatever happens here. A failure is logged by its kind and not thrown: the next read past the
  *  roster window asks the host again, so nobody reads longer than `ROSTER_MAX_AGE_MS` on a copy
@@ -116,6 +112,10 @@ export async function afterAccepted(what: string, update: () => Promise<unknown>
 	}
 }
 
+/** The caller's delegations for the index, and whether their own server last refused to sign one
+ *  by saying the space is not there. It says so for a space it will not sign for, and also when it
+ *  could not reach the group's host: the index counts any refusal there as one to sign in again
+ *  for, which would tell someone who is merely not let in to allow atmo again. */
 function delegationFor(caller: CallerSession) {
 	let concealed = false;
 	return {
