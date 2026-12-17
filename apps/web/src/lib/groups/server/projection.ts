@@ -24,6 +24,7 @@ import {
 	PRIVATE_CALENDAR_TYPE
 } from '#lib/private-events/ids.js';
 import { groups } from './groups';
+import { errorKind } from './xrpc';
 
 /** How old the synced roster may be before a visitor's access is checked with their group host
  *  again, which is also how long a member who was removed can still read what is stored here. The
@@ -103,6 +104,18 @@ export function groupIndex(origin: string): GroupsRuntime {
  *  by saying the space is not there. It says so for a space it will not sign for, and also when it
  *  could not reach the group's host: the index counts any refusal there as one to sign in again
  *  for, which would tell someone who is merely not let in to allow atmo again. */
+/** Tells the index of a change its host or the person's own server already took, which stands
+ *  whatever happens here. A failure is logged by its kind and not thrown: the next read past the
+ *  roster window asks the host again, so nobody reads longer than `ROSTER_MAX_AGE_MS` on a copy
+ *  that missed it. `what` says what was taken, for the log. */
+export async function afterAccepted(what: string, update: () => Promise<unknown>): Promise<void> {
+	try {
+		await update();
+	} catch (e) {
+		console.error(`[groups] ${what}, but the index was not told: ${errorKind(e)}`);
+	}
+}
+
 function delegationFor(caller: CallerSession) {
 	let concealed = false;
 	return {

@@ -15,6 +15,7 @@ import {
 import { createSpaceRepo, recordCid } from '@atmo-dev/contrail-groups/client';
 import * as TID from '@atcute/tid';
 import { forgetGroups } from './groups';
+import { indexFault } from './__fixtures__/projected-calendar';
 
 const mocks = vi.hoisted(() => ({
 	networkFetch: vi.fn<typeof fetch>(),
@@ -76,6 +77,7 @@ beforeEach(() => {
 	mocks.unresolvable.clear();
 	vi.spyOn(console, 'error').mockImplementation(() => {});
 	vi.spyOn(console, 'info').mockImplementation(() => {});
+	indexFault.changed = null;
 	forgetGroups();
 	calendar = fakeCalendar();
 	calendar.state.policy = READY_POLICY;
@@ -1104,4 +1106,47 @@ vi.mock('./projection', async (actual) => {
 		...(await actual<typeof import('./projection')>()),
 		groupIndex: () => projectedCalendar(calendar.state)
 	};
+});
+
+describe('when the index cannot be told of an RSVP the server took', () => {
+	// What a failure may hold, which no log may repeat.
+	const SECRET = `${BOB} 3lsecretkey`;
+	const answerTo = (status = 'going', createdAt = '2026-11-01T00:00:00.000Z') => ({
+		$type: 'community.lexicon.calendar.rsvp',
+		status: `community.lexicon.calendar.rsvp#${status}`,
+		subject: { uri: EVENT_URI, cid: ANSWER_CID },
+		createdAt
+	});
+	const logged = () => vi.mocked(console.error).mock.calls.flat().join('\n');
+
+	it('reports a save as done, and logs only the kind of failure', async () => {
+		const cid = await shownCid();
+		indexFault.changed = new Error(SECRET);
+		const key = await putMembersOnlyRsvp(bob(), GROUP, { rkey: 'r1', status: 'going', cid });
+		expect(calendar.state.rsvps.get(`${BOB}/${key}`)).toMatchObject({
+			status: 'community.lexicon.calendar.rsvp#going'
+		});
+		expect(logged()).toContain('index');
+		expect(logged()).not.toContain(SECRET);
+		expect(logged()).not.toContain(BOB);
+	});
+
+	it('does not count a record it deleted as left behind', async () => {
+		calendar.state.rsvps.set(`${BOB}/3lnewer`, answerTo('interested', '2026-11-02T00:00:00Z'));
+		calendar.state.rsvps.set(`${BOB}/3lolder`, answerTo('going'));
+		const cid = await shownCid();
+		indexFault.changed = new Error(SECRET);
+		expect(await putMembersOnlyRsvp(bob(), GROUP, { rkey: 'r1', status: 'going', cid })).toBe(
+			'3lnewer'
+		);
+		expect([...calendar.state.rsvps.keys()]).toEqual([`${BOB}/3lnewer`]);
+	});
+
+	it('reports a withdrawal as done', async () => {
+		calendar.state.rsvps.set(`${BOB}/3lgarden`, answerTo('going'));
+		indexFault.changed = new Error(SECRET);
+		await deleteMembersOnlyRsvp(bob(), GROUP, 'r1');
+		expect(calendar.state.rsvps.size).toBe(0);
+		expect(logged()).not.toContain(SECRET);
+	});
 });

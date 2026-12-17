@@ -7,7 +7,7 @@
 // reads and writes an account's own records in spaces: no credential, and no MAC, since the host
 // answering is the one that keeps them.
 import { groupReader } from './group-reader';
-import { groupIndex } from './projection';
+import { afterAccepted, groupIndex } from './projection';
 import * as v from '@atcute/lexicons/validations';
 import {
 	parsePublishedPolicy,
@@ -62,13 +62,14 @@ export const groupClient = (writer: GroupWriter) =>
 	groups().group({ did: writer.did, handle: writer.handle });
 
 /** The group's own records in its spaces, through its session. */
-const groupRepo = (writer: GroupWriter) => {
-	const repo = createSpaceRepo(
-		{ did: writer.did, handle: writer.handle },
-		{ context: 'group-session' }
+const groupRepo = (writer: GroupWriter) =>
+	createSpaceRepo({ did: writer.did, handle: writer.handle }, { context: 'group-session' });
+
+/** The index is told of a write the host took, which stands whether or not it hears. */
+const written = (writer: GroupWriter, space: string) =>
+	afterAccepted('a members-only event written', () =>
+		groupIndex(writer.origin).changed({ group: writer.did, space, repo: writer.did })
 	);
-	return groupIndex(writer.origin).repo(repo);
-};
 
 /** A space the host says is not there. */
 const isSpaceNotFound = (e: unknown) => isRefusal(e, 'space-not-found');
@@ -246,13 +247,16 @@ export async function putMembersOnlyEvent(
 	if (state !== 'ready') throw new GroupEventRefused(SPACE_REFUSALS[state]);
 
 	const { cid } = await groupRepo(writer).put(space, GROUP_EVENT_COLLECTION, input.rkey, record);
+	await written(writer, space);
 	return { uri: membersOnlyEventUri(writer.did, input.rkey, space), cid };
 }
 
 /** The host answers the same for an event already gone. Members' RSVPs to it stay in their own
  *  repos, answering nothing. */
 export async function deleteMembersOnlyEvent(writer: GroupWriter, rkey: string): Promise<void> {
-	await groupRepo(writer).delete(calendarSpaceUri(writer.did), GROUP_EVENT_COLLECTION, rkey);
+	const space = calendarSpaceUri(writer.did);
+	await groupRepo(writer).delete(space, GROUP_EVENT_COLLECTION, rkey);
+	await written(writer, space);
 }
 
 /** A members-only event as stored, read as the group, for its edit page; null when it is not

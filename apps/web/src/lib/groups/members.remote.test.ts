@@ -11,7 +11,9 @@ const mocks = vi.hoisted(() => ({
 	confirmMembership: vi.fn(),
 	writeConfirmation: vi.fn(),
 	isMember: vi.fn(),
-	resolveGroup: vi.fn()
+	resolveGroup: vi.fn(),
+	indexChanged: vi.fn(),
+	indexRemoved: vi.fn()
 }));
 vi.mock('./server/group', () => ({ resolveGroup: mocks.resolveGroup }));
 vi.mock('./server/confirmation', () => ({
@@ -114,6 +116,30 @@ describe("a person's own membership", () => {
 		mocks.requestJoin.mockResolvedValue({ status: 'admitted' });
 		await joinGroup({ groupDid: GROUP });
 		expect(mocks.confirmMembership).toHaveBeenCalledWith(caller, HOSTED);
+	});
+
+	it('still writes the confirmation when the index cannot be told they joined, and logs only the kind', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+		mocks.requestJoin.mockResolvedValue({ status: 'admitted' });
+		mocks.indexChanged.mockRejectedValue(new Error(`${ALICE} ${GROUP}`));
+		expect(await joinGroup({ groupDid: GROUP })).toEqual({ outcome: 'joined' });
+		expect(mocks.confirmMembership).toHaveBeenCalledWith(caller, HOSTED);
+		expect(error).toHaveBeenCalledOnce();
+		expect(error.mock.calls.flat().join('')).not.toContain('did:plc');
+	});
+
+	it('leaves in full when the index cannot be told, whichever of its two updates fails', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+		mocks.indexRemoved.mockRejectedValue(new Error(ALICE));
+		expect(await leave({ groupDid: GROUP })).toEqual({ ok: true });
+		// The first failing does not skip the second.
+		expect(mocks.indexChanged).toHaveBeenCalledWith({ group: GROUP });
+		mocks.indexRemoved.mockResolvedValue(undefined);
+		mocks.indexChanged.mockRejectedValue(new Error(ALICE));
+		expect(await leave({ groupDid: GROUP })).toEqual({ ok: true });
+		expect(mocks.indexRemoved).toHaveBeenLastCalledWith({ group: GROUP, userDid: ALICE });
+		expect(error).toHaveBeenCalledTimes(2);
+		expect(error.mock.calls.flat().join('')).not.toContain('did:plc');
 	});
 
 	it('writes nothing for a request that waits', async () => {
@@ -302,6 +328,7 @@ describe("a person's own membership", () => {
 	});
 });
 vi.mock('./server/group-reader', () => ({ isMember: mocks.isMember }));
-vi.mock('./server/projection', () => ({
-	groupIndex: () => ({ changed: vi.fn(), removed: vi.fn() })
+vi.mock('./server/projection', async (importActual) => ({
+	...(await importActual<typeof import('./server/projection')>()),
+	groupIndex: () => ({ changed: mocks.indexChanged, removed: mocks.indexRemoved })
 }));

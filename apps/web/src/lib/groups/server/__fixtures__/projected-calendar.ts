@@ -3,11 +3,15 @@ import type { GroupReadList } from '@atmo-dev/contrail-groups';
 import { GROUP, CALENDAR, type fakeCalendar } from './group-calendar';
 /** The most records the index reads in one page of a list. */
 const PAGE = 200;
+/** A failure the fake index gives when told of a write, as the real one may: the write itself was
+ *  already taken. Cleared by a test that sets it. */
+export const indexFault: { changed: Error | null } = { changed: null };
 /** Simulate the authorized lists at the index boundary, retaining the real PDS write fixture. */
 export function projectedCalendar(state: ReturnType<typeof fakeCalendar>['state']) {
 	return {
-		repo: (repo: unknown) => repo,
-		changed: async () => {},
+		changed: async () => {
+			if (indexFault.changed) throw indexFault.changed;
+		},
 		open: async () => ({ read: false, reason: 'refused' }),
 		async read({
 			userDid,

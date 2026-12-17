@@ -1,7 +1,7 @@
 // A person's own membership: join, ask to join, cancel the request, leave. Contrail sends
 // each request to the group's own host as the person, by service auth
 // their PDS signs for that host's checked DID and the exact method. The host decides every act.
-import { groupIndex } from './server/projection';
+import { afterAccepted, groupIndex } from './server/projection';
 import { isMember } from './server/group-reader';
 import { error } from '@sveltejs/kit';
 import {
@@ -127,7 +127,8 @@ export const joinGroup = command(
 		);
 		const outcome = status === 'admitted' ? ('joined' as const) : ('pending' as const);
 		if (outcome === 'joined') {
-			await index.changed({ group: groupDid });
+			// They are in, whether or not the index hears of it, and their confirmation is theirs to write.
+			await afterAccepted('a join accepted', () => index.changed({ group: groupDid }));
 			await confirmMembership(caller, group);
 		}
 		return { outcome };
@@ -166,8 +167,12 @@ export const leave = command(v.object({ groupDid: didSchema }), async ({ groupDi
 	const { confirmationDeleted } = await atGroupsHost('leave', () =>
 		groups().person(caller).leaveGroup(group)
 	);
-	await index.removed({ group: groupDid, userDid: caller.did });
-	await index.changed({ group: groupDid });
+	// Each alone: one failing must not skip the other. Either way they stop reading when the
+	// roster they were read from ages out (`ROSTER_MAX_AGE_MS`).
+	await afterAccepted('a leave accepted', () =>
+		index.removed({ group: groupDid, userDid: caller.did })
+	);
+	await afterAccepted('a leave accepted', () => index.changed({ group: groupDid }));
 	if (!confirmationDeleted) console.warn('[groups] a confirmation stays after a leave');
 	return { ok: true };
 });

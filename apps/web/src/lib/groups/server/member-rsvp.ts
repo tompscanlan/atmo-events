@@ -10,7 +10,7 @@ import type { SpaceReader, SpaceWriter } from '#lib/spaces/server/space-read.js'
 import { groupReader } from './group-reader';
 import type { GroupsRuntime } from '@atmo-dev/contrail-groups';
 import { GROUP_EVENT_COLLECTION } from '../ids';
-import { groupIndex, readIndexedCalendar } from './projection';
+import { afterAccepted, groupIndex, readIndexedCalendar } from './projection';
 import * as TID from '@atcute/tid';
 import {
 	type GroupAt,
@@ -269,8 +269,7 @@ export async function putMembersOnlyRsvp(
 	// Past the limit, every later save and Remove would be refused.
 	if (!theirs && own.total >= OWN_ANSWERS_LIMIT) throw new RsvpRefused('full');
 	const key = theirs?.key ?? TID.now();
-	const writer = createSpaceRepo(caller);
-	const repo = groupIndex(group.origin).repo(writer);
+	const repo = createSpaceRepo(caller);
 	const unchanged = theirs
 		? await standing(repo, space, eventUri, theirs).catch((e: unknown) => {
 				console.error(`[groups] a members-only RSVP unread before its save: ${errorKind(e)}`);
@@ -310,6 +309,10 @@ export async function putMembersOnlyRsvp(
 			left++;
 		}
 	}
+	// Their writes are taken whether or not the index hears of them.
+	await afterAccepted('a members-only RSVP saved', () =>
+		groupIndex(group.origin).changed({ group: groupDid, space, repo: caller.did })
+	);
 	if (left > 0) throw new RsvpRefused('not-cleaned');
 	return key;
 }
@@ -358,8 +361,8 @@ export async function deleteMembersOnlyRsvp(
 		}
 	} finally {
 		if (removed)
-			await afterWithdrawal(groupDid, space, caller.did).catch(() =>
-				console.warn('[groups] RSVP withdrawn, calendar refresh failed')
+			await afterAccepted('a members-only RSVP withdrawn', () =>
+				afterWithdrawal(groupDid, space, caller.did)
 			);
 	}
 }
