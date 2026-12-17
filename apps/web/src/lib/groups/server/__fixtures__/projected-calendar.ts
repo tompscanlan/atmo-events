@@ -1,6 +1,8 @@
 import { recordCid } from '@atmo-dev/contrail-groups/client';
 import type { GroupReadList } from '@atmo-dev/contrail-groups';
 import { GROUP, CALENDAR, type fakeCalendar } from './group-calendar';
+/** The most records the index reads in one page of a list. */
+const PAGE = 200;
 /** Simulate the authorized lists at the index boundary, retaining the real PDS write fixture. */
 export function projectedCalendar(state: ReturnType<typeof fakeCalendar>['state']) {
 	return {
@@ -23,7 +25,7 @@ export function projectedCalendar(state: ReturnType<typeof fakeCalendar>['state'
 				revision: 'test',
 				view: { target: { published: { policy: state.policy } } },
 				lists: await Promise.all(
-					lists.map(async ({ collection, did, limit = 100, pages = 1 }) => {
+					lists.map(async ({ collection, did, limit = PAGE, pages = 1, more }) => {
 						const entries = collection.endsWith('.event')
 							? [
 									...[...state.events].map(([key, value]) => [GROUP + '/' + key, value] as const),
@@ -34,22 +36,34 @@ export function projectedCalendar(state: ReturnType<typeof fakeCalendar>['state'
 							([key]) =>
 								(!did || key.startsWith(did + '/')) && !state.offWriters.has(key.split('/')[0])
 						);
-						const records = await Promise.all(
-							rows.slice(0, limit * pages).map(async ([key, value]) => {
-								const [author, rkey] = key.split('/');
-								return {
-									did: author,
-									rkey,
-									value,
-									cid: await recordCid(value),
-									uri: [CALENDAR, author, collection, rkey].join('/')
-								};
-							})
-						);
-						return { records, after: rows.length > records.length };
+						// Whole pages, read on while there are more, the list allows more and `more` says so.
+						const found = await listed(rows, collection);
+						const size = Math.min(limit, PAGE);
+						for (let read = 1; ; read++) {
+							const records = found.slice(0, read * size);
+							const last = records.length >= found.length;
+							if (last || read >= pages || !(more?.(records) ?? true))
+								return { records, after: !last };
+						}
 					})
 				)
 			};
 		}
 	};
+}
+
+/** The records of each `<did>/<rkey>` row, as the index lists them. */
+function listed(rows: (readonly [string, unknown])[], collection: string) {
+	return Promise.all(
+		rows.map(async ([key, value]) => {
+			const [author, rkey] = key.split('/');
+			return {
+				did: author,
+				rkey,
+				value,
+				cid: await recordCid(value as Record<string, unknown>),
+				uri: [CALENDAR, author, collection, rkey].join('/')
+			};
+		})
+	);
 }

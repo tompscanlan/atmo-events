@@ -894,11 +894,12 @@ describe('the most answers of theirs in the calendar that atmo reads', () => {
 		expect(calendar.state.rsvps.size).toBe(999);
 	}, 60_000);
 
-	it('changes nothing at 1,001, which another app made, and the page says there may be more', async () => {
+	it('changes nothing at 1,001, which another app made', async () => {
 		answered(1001);
 		calendar.state.rsvps.set(`${BOB}/3lm0500`, answerTo('r1', 'interested'));
 		const page = await readMembersOnlyEventPage(bob(), PINNED, 'r1');
-		expect(page?.answersPartial).toBe(true);
+		// Ten pages of 200 hold all of them.
+		expect(page?.answersPartial).toBe(false);
 		const cid = page!.event.cid!;
 		calendar.state.sent.length = 0;
 		await expect(
@@ -1082,10 +1083,11 @@ describe("who is going, on a members-only event's page", () => {
 	});
 
 	it('says there may be more when a member wrote more answers there than are read', async () => {
-		for (let i = 0; i <= 1000; i++) answer(CAROL, 'going', `other${i}`);
+		// Ten pages of 200 are read.
+		for (let i = 0; i <= 2000; i++) answer(CAROL, 'going', `other${i}`);
 		const page = await readMembersOnlyEventPage(bob(), PINNED, 'r1');
 		expect(page?.answersPartial).toBe(true);
-	});
+	}, 60_000);
 });
 
 vi.mock('./projection', async (actual) => {
