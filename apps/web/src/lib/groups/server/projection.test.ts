@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers';
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { createGroupsIndex, type GroupsRuntime } from '@atmo-dev/contrail-groups';
 import { createSqliteDatabase } from '@atmo-dev/contrail/sqlite';
 import {
@@ -119,6 +119,45 @@ describe('how long a removed member may still read', () => {
 			);
 		} finally {
 			Object.assign(env, saved);
+		}
+	});
+});
+
+describe("a person's own server refusing to sign for a group's space", () => {
+	const kept = { ...env };
+	afterEach(() => {
+		for (const key of ['GROUPS', 'GROUPS_DB', 'SPACES_CREDENTIAL_ENCRYPTION_KEY'] as const)
+			Object.assign(env, { [key]: kept[key] });
+	});
+	/** The real index, as `open` asks it for a delegation first thing, over an empty database. */
+	function realIndex() {
+		Object.assign(env, {
+			GROUPS: 'true',
+			GROUPS_DB: createSqliteDatabase(':memory:'),
+			SPACES_CREDENTIAL_ENCRYPTION_KEY: 'test'
+		});
+		return groupIndex(group.origin);
+	}
+	const answering = (status: number, error: string) => ({
+		...caller,
+		handle: vi.fn(async () => Response.json({ error }, { status }))
+	});
+
+	it('reads one it conceals as the space not being there, which is no reason to allow atmo again', async () => {
+		const index = realIndex();
+		expect(await indexedMeta(index, group.did, answering(400, 'SpaceNotFound'))).toBeNull();
+		await expect(indexedRoles(index, group, answering(400, 'SpaceNotFound'))).rejects.toMatchObject(
+			{ kind: 'refused', reason: 'space-not-found' }
+		);
+	});
+
+	it('still asks for the permission when it is missing', async () => {
+		const index = realIndex();
+		for (const error of ['ScopeMissingError', 'ScopeMissing']) {
+			await expect(indexedMeta(index, group.did, answering(403, error))).rejects.toMatchObject({
+				kind: 'reauthorize',
+				reason: 'no-permission'
+			});
 		}
 	});
 });

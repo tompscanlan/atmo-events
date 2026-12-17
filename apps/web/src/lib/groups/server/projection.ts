@@ -12,7 +12,7 @@ import {
 	GroupsError
 } from '@atmo-dev/contrail-groups/client';
 import { createSpacesWorker } from '@atmo-dev/contrail-spaces/worker';
-import { getDelegationToken } from '@atmo-dev/contrail-spaces/consumer';
+import { getDelegationToken, PdsRequestError } from '@atmo-dev/contrail-spaces/consumer';
 import { atprotoNetwork } from '#lib/atproto/network.js';
 import { DEV_PORT } from '#lib/atproto/settings.js';
 import { calendarLexicons } from '#lib/private-events/server/calendar-lexicons.js';
@@ -99,17 +99,38 @@ export function groupIndex(origin: string): GroupsRuntime {
 	return cached.index.integrated(env as never, background);
 }
 
+/** The caller's delegations for the index, and whether their own server last refused to sign one
+ *  by saying the space is not there. It says so for a space it will not sign for, and also when it
+ *  could not reach the group's host: the index counts any refusal there as one to sign in again
+ *  for, which would tell someone who is merely not let in to allow atmo again. */
 function delegationFor(caller: CallerSession) {
-	return (space: string) => getDelegationToken(caller, space);
+	let concealed = false;
+	return {
+		delegation: async (space: string) => {
+			concealed = false;
+			try {
+				return await getDelegationToken(caller, space);
+			} catch (e) {
+				concealed = e instanceof PdsRequestError && e.code === 'SpaceNotFound';
+				throw e;
+			}
+		},
+		get concealed() {
+			return concealed;
+		}
+	};
 }
 
 async function openFor(index: GroupsRuntime, space: string, caller?: CallerSession) {
+	const minted = caller ? delegationFor(caller) : null;
 	const opened = await index.open({
 		space,
-		...(caller ? { userDid: caller.did, delegation: delegationFor(caller) } : {})
+		...(caller && minted ? { userDid: caller.did, delegation: minted.delegation } : {})
 	});
 	if (opened.read) return opened;
 	if (opened.reason === 'refused') return null;
+	// Only a missing grant is one to ask for again.
+	if (opened.reason === 'reauthorize' && minted?.concealed) return null;
 	if (opened.reason === 'reauthorize')
 		throw new GroupsError('reauthorize', 'New grant needed', { reason: 'no-permission' });
 	throw new GroupsError('unavailable', 'Group access could not be checked');
@@ -143,7 +164,7 @@ export async function readIndexedCalendar(
 		userDid: caller.did,
 		group,
 		space,
-		delegation: delegationFor(caller),
+		delegation: delegationFor(caller).delegation,
 		takedowns: true,
 		lists
 	};
