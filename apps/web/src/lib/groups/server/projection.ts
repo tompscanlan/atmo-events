@@ -19,8 +19,7 @@ import {
 	RSVP_COLLECTION,
 	PRIVATE_CALENDAR_TYPE
 } from '#lib/private-events/ids.js';
-import { groupHostUrl } from './enabled';
-import { hostBlocked } from './groups';
+import { groups } from './groups';
 
 // Group calendars and invitation calendars share a Space type but have different
 // policy authorities. Keep their databases, credentials and access hooks separate.
@@ -73,13 +72,14 @@ const background = {
 	passThroughOnException() {}
 } as unknown as ExecutionContext;
 
-// Other hosts retain live reads. Never retry a failed indexed read through the live client.
-export function groupIndex(origin: string): GroupsRuntime | null {
-	if (env.GROUPS_PROJECTION !== 'on' || groupHostUrl()?.origin !== origin) return null;
-	if (hostBlocked(origin)) throw new GroupsError('not-a-group-host', 'Blocked group host');
+// Callers resolve the group's host before opening its pinned index.
+export function groupIndex(origin: string): GroupsRuntime {
+	if (groups().allowedOrigin(origin) !== origin)
+		throw new GroupsError('not-a-group-host', 'Blocked group host');
 	if (
 		!env.GROUPS_DB ||
 		env.GROUPS_DB === env.DB ||
+		env.GROUPS_DB === env.INVITES_DB ||
 		env.GROUPS_DB === env.SPACES_DB ||
 		!env.SPACES_CREDENTIAL_ENCRYPTION_KEY
 	)
@@ -144,12 +144,4 @@ export async function readIndexedCalendar(
 	if (snapshot.read) return snapshot;
 	if (snapshot.reason === 'closed') return null;
 	throw new GroupsError('unavailable', 'The group calendar could not be read');
-}
-
-// Withdrawal must still work if the group no longer exists or has revoked
-// access. Only refresh an existing projection after the PDS accepted a delete.
-export async function afterWithdrawal(group: string, space: string, repo: string) {
-	if (env.GROUPS_PROJECTION !== 'on') return;
-	const host = groupHostUrl()?.origin;
-	if (host) await groupIndex(host)?.changed({ group, space, repo });
 }

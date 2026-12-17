@@ -66,7 +66,7 @@ const groupRepo = (writer: GroupWriter) => {
 		{ did: writer.did, handle: writer.handle },
 		{ context: 'group-session' }
 	);
-	return groupIndex(writer.origin)?.repo(repo) ?? repo;
+	return groupIndex(writer.origin).repo(repo);
 };
 
 /** A space the host says is not there. */

@@ -484,31 +484,14 @@ describe('readPublicMeta', () => {
 		return { exchanges, asked };
 	}
 
-	it('never takes a record whose MAC does not verify', async () => {
-		hostForAnyone(undefined, true);
-		await expect(readPublicMeta(GROUP, HOST)).rejects.toMatchObject({ name: 'GroupsError' });
-		// The three reads run together, and the first to fail ends the call while the others, and a
-		// retry of the one that failed, are still on their way. Let them finish, or they arrive at
-		// the next test's host (the library checks a MAC asynchronously since @atmo-dev/groups 0.2.0).
-		await new Promise((done) => setTimeout(done, 50));
+	it('uses the pinned index and treats a denied read as closed', async () => {
+		lookup
+			.mockResolvedValueOnce({ name: 'Knitters', publicRead: true })
+			.mockResolvedValueOnce(null);
+		expect(await readPublicMeta(GROUP, HOST)).toMatchObject({ profile: { name: 'Knitters' } });
+		expect(lookup).toHaveBeenCalledWith(HOST, GROUP);
+		expect(await readPublicMeta(GROUP, HOST)).toBe('closed');
 	});
-
-	it("reads the about record and the policy with no one's token, at the group's host only", async () => {
-		const host = hostForAnyone();
-		expect(await readPublicMeta(GROUP, HOST)).toEqual({
-			profile: { name: 'Knitters', description: null },
-			public: true
-		});
-		expect(host.exchanges).toEqual([{ space: META, credentialKey: expect.any(String) }]);
-		expect(new Set(host.asked.map((url) => url.origin))).toEqual(new Set([HOST]));
-		const read = host.asked.filter((url) => url.searchParams.has('collection'));
-		expect(read.map((url) => url.searchParams.get('collection')).sort()).toEqual([
-			'com.atproto.space.policy',
-			'org.atgrp.about',
-			'org.atgrp.config'
-		]);
-	});
-
 	it('reads its picture the same way, and takes a closed space for closed (readPublicPicture)', async () => {
 		const host = hostForAnyone();
 		const cid = CID.toString(await CID.create(0x55, BLOB));
@@ -528,20 +511,9 @@ describe('readPublicMeta', () => {
 			name: 'GroupsError'
 		});
 	});
-
-	it.each([
-		['SpaceNotFound', 'closed'],
-		['SpaceDeleted', 'closed'],
-		['RepoDeactivated', 'no answer'],
-		['AppNotAuthorized', 'no answer']
-	])("takes the host's %s for %s", async (error, kind) => {
-		hostForAnyone(error);
-		const read = readPublicMeta(GROUP, HOST);
-		if (kind === 'closed') expect(await read).toBe('closed');
-		else await expect(read).rejects.toThrow(error);
-	});
 });
-
+const lookup = vi.hoisted(() => vi.fn());
+vi.mock('./projection', () => ({ groupIndex: (origin: string) => origin, indexedMeta: lookup }));
 describe('repoHasDeclaration', () => {
 	const repo = (answer: () => Response) => vi.fn<XrpcHandle>(async () => answer());
 

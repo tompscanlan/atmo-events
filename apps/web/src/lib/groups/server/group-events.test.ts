@@ -377,3 +377,10 @@ describe('a members-only event', () => {
 		expect(await readMembersOnlyEventAsGroup(writer(), 'r1')).toBeNull();
 	});
 });
+vi.mock('./projection', () => ({
+	groupIndex: () => ({ repo: (repo: unknown) => repo }),
+	indexedRoles: async (_index: unknown, _group: unknown, { did }: { did: string }) =>
+		calendar.state.membersSpaceReaders.has(did)
+			? (calendar.state.memberships.get(did) ?? null)
+			: null
+}));

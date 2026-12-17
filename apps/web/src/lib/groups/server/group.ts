@@ -345,9 +345,7 @@ export async function readPublicMeta(
 	origin: string
 ): Promise<GroupMeta | 'closed'> {
 	const index = groupIndex(origin);
-	const meta = index
-		? await indexedMeta(index, groupDid)
-		: await groups().readPublicMeta({ did: groupDid, origin });
+	const meta = await indexedMeta(index, groupDid);
 	return meta === null ? 'closed' : shownMeta(meta);
 }
 

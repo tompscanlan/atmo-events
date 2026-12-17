@@ -1,27 +1,15 @@
 // A member's own members-only events for Your events: those they have answered going or interested,
 // in the calendar space of each group their own PDS lists among the calendar spaces they have
-// written in. Use a single authorized Groups snapshot where configured.
-// Other hosts use live reads through the caller's own session. A failed
-// or slow group is left out independently of the others.
-import type { SpaceWriter } from '@atmo-dev/groups';
-import { parseSpaceRecordUri, parseSpaceUri } from '@atmo-dev/contrail-groups/client';
+// written in. Use a single authorized Groups snapshot per group. A failed or slow group is left out independently of the others.
+
+import { parseSpaceUri } from '@atmo-dev/contrail-groups/client';
 import type { FlatEventRecord } from '#lib/contrail.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
 import { groupIndex, readIndexedCalendar } from './projection';
 import { RSVP_COLLECTION, type RsvpStatus } from '#lib/private-events/ids.js';
 import { CALENDAR_SPACE_TYPE, calendarSpaceUri } from '../calendar';
 import { GROUP_EVENT_COLLECTION, SELF_KEY } from '../ids';
-import {
-	indexedAnswers,
-	indexedEvent,
-	listCalendar,
-	listedEvents,
-	MEMBERS_ONLY_LIST_LIMIT,
-	readMembersOnlyEvent,
-	readOwnAnswers,
-	readWriters,
-	writesThere
-} from './calendar-read';
+import { indexedAnswers, indexedEvent } from './calendar-read';
 import { groupPath } from './context';
 import { resolveGroup } from './group';
 import { groups } from './groups';
@@ -56,16 +44,10 @@ export interface MyGroupEvents {
 
 const NONE: MyGroupEvents = { events: [], cutOff: false };
 
-/** A group's events read at once: each is a request to its host. */
-const EVENT_READS_AT_ONCE = 4;
-
-/** Theirs in one group's calendar, `self`, as the event's own page reads it: a few events at a
- *  time, and none started past `deadline`, when what it read could no longer be shown. */
 async function inGroup(
 	caller: CallerSession,
 	groupDid: string,
-	key: string,
-	deadline: number
+	key: string
 ): Promise<MyGroupEvents> {
 	if (key !== SELF_KEY) return NONE;
 	const space = calendarSpaceUri(groupDid);
@@ -90,93 +72,28 @@ async function inGroup(
 		}));
 	};
 	const index = groupIndex(origin);
-	if (index) {
-		const snapshot = await readIndexedCalendar(index, caller, groupDid, space, [
-			{ collection: GROUP_EVENT_COLLECTION, pages: 10 },
-			{ collection: RSVP_COLLECTION, did: caller.did, pages: 5 }
-		]);
-		if (!snapshot) return NONE;
-		const [events, answers] = snapshot.lists;
-		const latest = indexedAnswers(space, answers.records, groupDid);
-		const show = events.records.flatMap((row) => {
-			const event = indexedEvent(groupDid, row);
-			const own = event && latest.get(event.uri)?.get(caller.did);
-			return own && ANSWERS.includes(own.status) ? [event] : [];
-		});
-		const result = await named(show);
-		const checked = await index.read({
-			group: groupDid,
-			userDid: caller.did,
-			space,
-			confirmRevision: snapshot.revision,
-			upkeep: false
-		});
-		return checked.read ? { events: result, cutOff: !!(events.after || answers.after) } : NONE;
-	}
-	const reader = groups().person(caller).reader({ did: groupDid, origin });
-	// Each event they answered, by their newest answer to it, whichever app wrote it.
-	const own = await readOwnAnswers(reader, caller.did, space);
-	const answered = [...own.byEventUri]
-		.filter(([, answers]) => {
-			const status = answers[0]?.status;
-			return status != null && ANSWERS.includes(status);
-		})
-		.flatMap(([uri]) => {
-			const ref = parseSpaceRecordUri(uri);
-			return ref ? [{ uri, author: ref.repo, rkey: ref.rkey }] : [];
-		});
-	if (answered.length === 0) return { events: [], cutOff: own.cutOff };
-	// The calendar's events in one listing at its host, the group's and members' alike; without
-	// one, each event from its author's repo.
-	const listed = await listCalendar(caller, { did: groupDid, origin }, space, {
-		collection: GROUP_EVENT_COLLECTION,
-		max: MEMBERS_ONLY_LIST_LIMIT,
-		until: deadline
+
+	const snapshot = await readIndexedCalendar(index, caller, groupDid, space, [
+		{ collection: GROUP_EVENT_COLLECTION, pages: 10 },
+		{ collection: RSVP_COLLECTION, did: caller.did, pages: 5 }
+	]);
+	if (!snapshot) return NONE;
+	const [events, answers] = snapshot.lists;
+	const latest = indexedAnswers(space, answers.records, groupDid);
+	const show = events.records.flatMap((row) => {
+		const event = indexedEvent(groupDid, row);
+		const own = event && latest.get(event.uri)?.get(caller.did);
+		return own && ANSWERS.includes(own.status) ? [event] : [];
 	});
-	const events: FlatEventRecord[] = [];
-	if (listed) {
-		const byUri = new Map(
-			listedEvents(groupDid, listed.records).map((event) => [event.uri, event])
-		);
-		const unlisted = answered.filter(({ uri }) => !byUri.has(uri));
-		events.push(...answered.flatMap(({ uri }) => byUri.get(uri) ?? []));
-		// All of them listed: one not among them is not there. Past the most listed, it may be
-		// among those left, and is read from its author's repo.
-		if (!listed.cutOff) return { events: await named(events), cutOff: own.cutOff };
-		answered.length = 0;
-		answered.push(...unlisted);
-	}
-	// A member's event is read only from a repo the authority lists as a writer: asked once, and
-	// only when they answered one.
-	let writers: Promise<SpaceWriter[] | null> | undefined;
-	const writes = async (author: string) => {
-		if (author === groupDid) return true;
-		writers ??= readWriters(reader, space);
-		const tracked = await writers;
-		return tracked !== null && writesThere(tracked, author);
-	};
-	const readNext = async () => {
-		for (
-			let next = answered.shift();
-			next !== undefined && Date.now() < deadline;
-			next = answered.shift()
-		) {
-			const { author, rkey } = next;
-			const event = await writes(author)
-				.then((writer) =>
-					writer ? readMembersOnlyEvent(reader, groupDid, rkey, space, author) : null
-				)
-				.catch((e) => {
-					console.info(`[groups] a members-only event unread for Your events: ${errorKind(e)}`);
-					return null;
-				});
-			if (event) events.push(event);
-		}
-	};
-	await Promise.all(
-		Array.from({ length: Math.min(EVENT_READS_AT_ONCE, answered.length) }, readNext)
-	);
-	return { events: await named(events), cutOff: own.cutOff };
+	const result = await named(show);
+	const checked = await index.read({
+		group: groupDid,
+		userDid: caller.did,
+		space,
+		confirmRevision: snapshot.revision,
+		upkeep: false
+	});
+	return checked.read ? { events: result, cutOff: !!(events.after || answers.after) } : NONE;
 }
 
 /** The members-only events they are going to or interested in, from the listed `spaces` that are
@@ -199,7 +116,7 @@ export async function myGroupEvents(
 	if (groups.size === 0) return NONE;
 	const found = await Promise.all(
 		[...groups.values()].map(async ({ groupDid, key }) => {
-			const reading = inGroup(caller, groupDid, key, deadline).catch((e): MyGroupEvents => {
+			const reading = inGroup(caller, groupDid, key).catch((e): MyGroupEvents => {
 				console.info(`[groups] a group's calendar unread for Your events: ${errorKind(e)}`);
 				return NONE;
 			});

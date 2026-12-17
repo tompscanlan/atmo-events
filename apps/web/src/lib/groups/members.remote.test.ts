@@ -302,3 +302,6 @@ describe("a person's own membership", () => {
 		expect(mocks.callerSession).not.toHaveBeenCalled();
 	});
 });
+vi.mock('./server/projection', () => ({
+	groupIndex: () => ({ changed: vi.fn(), removed: vi.fn() })
+}));

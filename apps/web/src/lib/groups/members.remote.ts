@@ -112,6 +112,7 @@ export const joinGroup = command(
 	}),
 	async ({ groupDid, message }) => {
 		const { caller, group } = await personIn(groupDid);
+		const index = groupIndex(group.origin);
 		const text = message?.trim();
 		const { status } = await atGroupsHost('join', () =>
 			groups()
@@ -120,7 +121,7 @@ export const joinGroup = command(
 		);
 		const outcome = status === 'admitted' ? ('joined' as const) : ('pending' as const);
 		if (outcome === 'joined') {
-			await groupIndex(group.origin)?.changed({ group: groupDid });
+			await index.changed({ group: groupDid });
 			await confirmMembership(caller, group);
 		}
 		return { outcome };
@@ -155,14 +156,12 @@ export const cancelJoin = command(v.object({ groupDid: didSchema }), async ({ gr
  *  that could not be deleted confirms nothing without the membership, so the leave stands. */
 export const leave = command(v.object({ groupDid: didSchema }), async ({ groupDid }) => {
 	const { caller, group } = await personIn(groupDid);
+	const index = groupIndex(group.origin);
 	const { confirmationDeleted } = await atGroupsHost('leave', () =>
 		groups().person(caller).leaveGroup(group)
 	);
-	const index = groupIndex(group.origin);
-	if (index) {
-		await index.removed({ group: groupDid, userDid: caller.did });
-		await index.changed({ group: groupDid });
-	}
+	await index.removed({ group: groupDid, userDid: caller.did });
+	await index.changed({ group: groupDid });
 	if (!confirmationDeleted) console.warn('[groups] a confirmation stays after a leave');
 	return { ok: true };
 });

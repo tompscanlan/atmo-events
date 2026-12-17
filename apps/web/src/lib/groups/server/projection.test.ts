@@ -1,6 +1,7 @@
-﻿import { describe, it, expect, vi } from 'vitest';
+import { env } from 'cloudflare:workers';
+import { describe, it, expect, vi } from 'vitest';
 import type { GroupsRuntime } from '@atmo-dev/contrail-groups';
-import { readIndexedCalendar, indexedRoles, indexedMeta } from './projection';
+import { groupIndex, readIndexedCalendar, indexedRoles, indexedMeta } from './projection';
 import { calendarSpaceUri } from '../calendar';
 import { GROUP_EVENT_COLLECTION } from '../ids';
 
@@ -64,3 +65,23 @@ describe('the group projection', () => {
 		expect(info).toHaveBeenCalledWith({ group: group.did, userDid: undefined });
 	});
 });
+
+it.each([{ GROUPS: 'true' }, { GROUP_HOST_URL: 'https://preferred.example' }])(
+	'requires dedicated storage under %j even at a different host',
+	(settings) => {
+		const saved = {
+			GROUPS: env.GROUPS,
+			GROUP_HOST_URL: env.GROUP_HOST_URL,
+			GROUPS_DB: env.GROUPS_DB,
+			GROUP_HOSTS_BLOCKED: env.GROUP_HOSTS_BLOCKED
+		};
+		try {
+			Object.assign(env, settings, { GROUPS_DB: undefined });
+			expect(() => groupIndex(group.origin)).toThrow('dedicated database');
+			Object.assign(env, { GROUP_HOSTS_BLOCKED: group.origin });
+			expect(() => groupIndex(group.origin)).toThrow('Blocked group host');
+		} finally {
+			Object.assign(env, saved);
+		}
+	}
+);

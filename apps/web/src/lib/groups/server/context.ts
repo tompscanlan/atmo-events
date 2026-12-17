@@ -229,8 +229,7 @@ async function membershipOf(
 ): Promise<boolean | null | 'no-permission'> {
 	try {
 		const index = groupIndex(group.origin);
-		if (index) return !!(await indexedRoles(index, group, caller));
-		return await groups().person(caller).isMember(group);
+		return !!(await indexedRoles(index, group, caller));
 	} catch (e) {
 		if (isPermissionRefusal(e)) return 'no-permission';
 		if (isAmbiguousDenial(e)) {

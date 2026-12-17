@@ -1177,3 +1177,9 @@ describe('groupView for a person with their own group permissions', () => {
 		}
 	);
 });
+
+vi.mock('./projection', () => ({
+	groupIndex: (origin: string) => origin,
+	indexedRoles: async (_: string, group: unknown, caller: unknown) =>
+		(await mocks.isMember(caller, group)) ? ['member'] : null
+}));

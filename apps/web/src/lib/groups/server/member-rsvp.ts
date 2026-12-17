@@ -8,7 +8,7 @@
 // only from a repo the calendar's authority lists as a writer).
 import type { GroupsRuntime } from '@atmo-dev/contrail-groups';
 import { GROUP_EVENT_COLLECTION } from '../ids';
-import { groupIndex, readIndexedCalendar, afterWithdrawal } from './projection';
+import { groupIndex, readIndexedCalendar } from './projection';
 import * as TID from '@atcute/tid';
 import { type GroupAt, type SpaceReader, type SpaceWriter } from '@atmo-dev/groups';
 import { createSpaceRepo, recordCid, type SpaceRepo } from '@atmo-dev/contrail-groups/client';
@@ -24,13 +24,9 @@ import {
 	calendarPrivacy,
 	indexedAnswers,
 	type OwnAnswer,
-	isKeptOut,
 	isUngranted,
 	readCalendarPrivacy,
 	readMembersOnlyEvent,
-	readEventAnswers,
-	readListedEventAnswers,
-	readOwnAnswers,
 	readOwnAnswersAtTheirServer,
 	readWriters,
 	OWN_ANSWERS_LIMIT,
@@ -199,11 +195,7 @@ class NotThere extends Error {
 	}
 }
 
-/** Null when the member may not see it, or it is not there, alike: for a member's event, also
- *  when the calendar's authority does not list `author` as a writer there, before their repo is
- *  asked anything. The event is read from its author's repo in the calendar, and the other
- *  members' answers from the host's listing of it (or from each member's repo, without one), all
- *  with this member's own access. */
+/** The authorized calendar snapshot supplies both the event and its answers. */
 export async function readMembersOnlyEventPage(
 	caller: CallerSession,
 	group: GroupAt,
@@ -211,54 +203,7 @@ export async function readMembersOnlyEventPage(
 	author = group.did
 ): Promise<MembersOnlyEventPage | null> {
 	const index = groupIndex(group.origin);
-	if (index) return indexedPage(index, caller, group.did, rkey, author);
-	const reader = groups().person(caller).reader(group);
-	const space = calendarSpaceUri(group.did);
-	let writers: SpaceWriter[] | null;
-	try {
-		writers = await authorWriters(reader, group.did, space, author);
-	} catch (e) {
-		if (e instanceof NotThere) return null;
-		throw e;
-	}
-	const event = await readMembersOnlyEvent(reader, group.did, rkey, space, author);
-	if (!event) return null;
-	const [ownRead, privacy, answers] = await Promise.all([
-		// Their own, read once, for their RSVP and the roster alike: undefined when unread.
-		readOwnAnswers(reader, caller.did, space).then(
-			(found) => ({ answer: found.byEventUri.get(event.uri)?.[0] ?? null, cutOff: found.cutOff }),
-			(e) => {
-				if (!isKeptOut(e)) console.info(`[groups] an RSVP unread: ${errorKind(e)}`);
-				return undefined;
-			}
-		),
-		readCalendarPrivacy(reader, group.did, space),
-		// Everyone else's, from the host's listing of the calendar; where that is not to be had,
-		// from each writer's repo. Theirs is read above either way, so it shows before the host's
-		// index or the authority's list of writers has it, as just after their first answer. The
-		// list read for the author serves.
-		readListedEventAnswers(caller, group, space, { event: event.uri, except: caller.did }).then(
-			(listed) =>
-				listed ??
-				readEventAnswers(reader, group.did, space, {
-					event: event.uri,
-					except: caller.did,
-					...(writers ? { writers: Promise.resolve(writers) } : {})
-				})
-		)
-	]);
-	const own = ownRead?.answer;
-	if (own) answers.byMember.set(caller.did, own.status);
-	const named = await attendeesOf(answers.byMember, author === group.did ? null : author);
-	return {
-		event,
-		host: named.host,
-		viewerStatus: own?.status ?? null,
-		viewerKey: own?.key ?? null,
-		privacy,
-		attendees: named.attendees,
-		answersPartial: answers.partial || !ownRead || ownRead.cutOff
-	};
+	return indexedPage(index, caller, group.did, rkey, author);
 }
 
 /** `cid` is the event's as the page showed it, so no one answers a version they never saw. `author`
@@ -319,7 +264,7 @@ export async function putMembersOnlyRsvp(
 	if (!theirs && own.total >= OWN_ANSWERS_LIMIT) throw new RsvpRefused('full');
 	const key = theirs?.key ?? TID.now();
 	const writer = createSpaceRepo(caller);
-	const repo = groupIndex(group.origin)?.repo(writer) ?? writer;
+	const repo = groupIndex(group.origin).repo(writer);
 	const unchanged = theirs
 		? await standing(repo, space, eventUri, theirs).catch((e: unknown) => {
 				console.error(`[groups] a members-only RSVP unread before its save: ${errorKind(e)}`);
@@ -363,6 +308,11 @@ export async function putMembersOnlyRsvp(
 	return key;
 }
 
+async function afterWithdrawal(group: string, space: string, repo: string) {
+	const resolved = await resolveGroup(group);
+	const origin = resolved && groups().allowedOrigin(resolved.pds);
+	if (origin) await groupIndex(origin).changed({ group, space, repo });
+}
 /** Takes back every record of theirs naming the event (by `author`, the group by default), under
  *  any key and from any app, even one this site would not count. Read from their own server, so it
  *  works after the host keeps them out or the calendar is gone. */
