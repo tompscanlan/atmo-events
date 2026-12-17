@@ -66,6 +66,7 @@ function listed(rows: (readonly [string, unknown])[], collection: string) {
 				rkey,
 				value,
 				cid: await recordCid(value as Record<string, unknown>),
+				timeUs: 0,
 				uri: [CALENDAR, author, collection, rkey].join('/')
 			};
 		})
