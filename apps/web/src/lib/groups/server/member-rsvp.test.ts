@@ -1088,6 +1088,14 @@ describe("who is going, on a members-only event's page", () => {
 		const page = await readMembersOnlyEventPage(bob(), PINNED, 'r1');
 		expect(page?.answersPartial).toBe(true);
 	}, 60_000);
+
+	it('still shows the viewer their own answer when it lies past the answers that are read', async () => {
+		for (let i = 0; i <= 2000; i++) answer(CAROL, 'going', `other${i}`);
+		answer(BOB, 'interested');
+		const page = await readMembersOnlyEventPage(bob(), PINNED, 'r1');
+		expect(page?.answersPartial).toBe(true);
+		expect(page).toMatchObject({ viewerStatus: 'interested', viewerKey: `3l${BOB.slice(8)}r1` });
+	}, 60_000);
 });
 
 vi.mock('./projection', async (actual) => {

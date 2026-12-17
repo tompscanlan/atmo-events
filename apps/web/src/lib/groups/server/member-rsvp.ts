@@ -364,6 +364,10 @@ export async function deleteMembersOnlyRsvp(
 	}
 }
 
+/** Pages of the viewer's own answers, which the index reads 200 to a page: room for
+ *  `OWN_ANSWERS_LIMIT` and one more page, as the reads at their own server have. */
+const OWN_ANSWER_PAGES = Math.ceil(OWN_ANSWERS_LIMIT / 200) + 1;
+
 /** The event and every answer are read under the same access decision. Recheck
  * that revision after profile lookups before returning anything to the page. */
 async function indexedPage(
@@ -382,17 +386,20 @@ async function indexedPage(
 			pages: 10,
 			more: (records) => !records.some((row) => row.rkey === rkey)
 		},
-		{ collection: RSVP_COLLECTION, pages: 10 }
+		{ collection: RSVP_COLLECTION, pages: 10 },
+		// Their own answer is read on its own, since the list of everyone's may stop short of it
+		// on a busy calendar. The list cannot be narrowed to one event, only to one writer.
+		{ collection: RSVP_COLLECTION, did: userDid, pages: OWN_ANSWER_PAGES }
 	]);
 	if (!snapshot) return null;
-	const [events, answers] = snapshot.lists;
+	const [events, answers, theirs] = snapshot.lists;
 	const record = events.records.find((row) => row.did === author && row.rkey === rkey);
 	if (!record && events.after) throw new Error('Group calendar exceeds the event read limit');
 	const event = record && indexedEvent(group, record);
 	if (!event) return null;
 	const latest =
 		indexedAnswers(space, answers.records, group).get(event.uri) ?? new Map<string, OwnAnswer>();
-	const own = latest.get(userDid);
+	const own = indexedAnswers(space, theirs.records, group).get(event.uri)?.get(userDid);
 	const named = await attendeesOf(
 		new Map([...latest].map(([did, answer]) => [did, answer.status])),
 		author === group ? null : author
