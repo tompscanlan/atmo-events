@@ -15,7 +15,7 @@ import {
 import { createSpaceRepo, recordCid } from '@atmo-dev/groups/space';
 import * as TID from '@atcute/tid';
 import { forgetGroups } from './groups';
-import { indexFault } from './__fixtures__/projected-calendar';
+import { indexFault, indexTold } from './__fixtures__/projected-calendar';
 
 const mocks = vi.hoisted(() => ({
 	networkFetch: vi.fn<typeof fetch>(),
@@ -1140,6 +1140,17 @@ describe('when the index cannot be told of an RSVP the server took', () => {
 			'3lnewer'
 		);
 		expect([...calendar.state.rsvps.keys()]).toEqual([`${BOB}/3lnewer`]);
+	});
+
+	it('tells the index whose write it was, with their own delegation to read it back by', async () => {
+		indexTold.length = 0;
+		const cid = await shownCid();
+		await putMembersOnlyRsvp(bob(), GROUP, { rkey: 'r1', status: 'going', cid });
+		await deleteMembersOnlyRsvp(bob(), GROUP, 'r1');
+		expect(indexTold).toEqual([
+			{ group: GROUP, space: CALENDAR, repo: BOB, delegation: expect.any(Function) },
+			{ group: GROUP, space: CALENDAR, repo: BOB, delegation: expect.any(Function) }
+		]);
 	});
 
 	it('reports a withdrawal as done', async () => {

@@ -436,11 +436,12 @@ describe('a busy group calendar in Your events', () => {
 		await vi.advanceTimersByTimeAsync(3999);
 		await settle(() => shown !== undefined);
 		expect(shown).toEqual({ events: [], incomplete: false });
-		// Background work may only confirm the original revision.
+		// Background work may only confirm the original read: a second one that lists nothing.
 		finish();
 		await Promise.all(vi.mocked(waitUntil).mock.calls.map(([kept]) => kept));
 		expect(readSnapshot).toHaveBeenCalledTimes(2);
-		expect(readSnapshot.mock.calls[1][0]).toMatchObject({ confirmRevision: 'test' });
+		expect(readSnapshot.mock.calls[1][0]).toMatchObject({ group: GROUP, userDid: MEMBER });
+		expect(readSnapshot.mock.calls[1][0]).not.toHaveProperty('lists');
 		// Private events still probe the self record to classify a listed Space.
 		const reads = send.mock.calls
 			.map(([input]) => new URL(String(input)))

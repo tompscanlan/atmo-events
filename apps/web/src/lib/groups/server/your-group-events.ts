@@ -5,7 +5,7 @@
 import { parseSpaceUri } from '@atmo-dev/groups/ids';
 import type { FlatEventRecord } from '#lib/contrail.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
-import { groupIndex, readIndexedCalendar } from './projection';
+import { groupIndex, readIndexedCalendar, unchangedSince } from './projection';
 import { RSVP_COLLECTION, type RsvpStatus } from '#lib/private-events/ids.js';
 import { CALENDAR_SPACE_TYPE, calendarSpaceUri } from '../calendar';
 import { GROUP_EVENT_COLLECTION, SELF_KEY } from '../ids';
@@ -86,14 +86,9 @@ async function inGroup(
 		return own && ANSWERS.includes(own.status) ? [event] : [];
 	});
 	const result = await named(show);
-	const checked = await index.read({
-		group: groupDid,
-		userDid: caller.did,
-		space,
-		confirmRevision: snapshot.revision,
-		upkeep: false
-	});
-	return checked.read ? { events: result, cutOff: !!(events.after || answers.after) } : NONE;
+	return (await unchangedSince(index, snapshot))
+		? { events: result, cutOff: !!(events.after || answers.after) }
+		: NONE;
 }
 
 /** The members-only events they are going to or interested in, from the listed `spaces` that are

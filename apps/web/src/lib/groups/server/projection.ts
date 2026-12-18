@@ -2,6 +2,7 @@ import { env, waitUntil } from 'cloudflare:workers';
 import { PUBLIC_PLC_URL } from '$app/env/public';
 import {
 	createGroupsIndex,
+	type GroupRead,
 	type GroupReadList,
 	type GroupsRuntime
 } from '@atmo-dev/contrail-groups';
@@ -10,7 +11,6 @@ import { metaSpaceUri, membersSpaceUri } from '@atmo-dev/groups/ids';
 import { createSpacesWorker } from '@atmo-dev/contrail-spaces/worker';
 import { getDelegationToken, PdsRequestError } from '@atmo-dev/contrail-spaces/consumer';
 import { atprotoNetwork } from '#lib/atproto/network.js';
-import { DEV_PORT } from '#lib/atproto/settings.js';
 import { calendarLexicons } from '#lib/private-events/server/calendar-lexicons.js';
 import { eventForProjection } from '#lib/private-events/server/projection-record.js';
 import type { CallerSession } from '#lib/private-events/server/caller.js';
@@ -24,7 +24,7 @@ import { errorKind } from './xrpc';
 
 /** How old the synced roster may be before a visitor's access is checked with their group host
  *  again, which is also how long a member who was removed can still read what is stored here. The
- *  library's default is five minutes. A minute costs a host exchange and a delegation from the
+ *  library's default is an hour. A minute costs a host exchange and a delegation from the
  *  visitor's own server for each visitor who arrives after it, until one of them has refreshed the
  *  roster, which is stored and shared; those who come after read locally. */
 export const ROSTER_MAX_AGE_MS = 60_000;
@@ -34,7 +34,6 @@ export const ROSTER_MAX_AGE_MS = 60_000;
 function makeIndex(host: string) {
 	const database = 'GROUPS_DB';
 	const index = createGroupsIndex({ hosts: [host], database, rosterMaxAgeMs: ROSTER_MAX_AGE_MS });
-	const endpoint = env.OAUTH_PUBLIC_URL || `http://127.0.0.1:${DEV_PORT}`;
 	const spaces = createSpacesWorker(
 		index.extend({
 			projection: {
@@ -50,12 +49,6 @@ function makeIndex(host: string) {
 			lexicons: calendarLexicons,
 			prepareRecord: { [EVENT_COLLECTION]: eventForProjection },
 			bindings: { database },
-			service: {
-				endpoint,
-				audience: endpoint.startsWith('https://')
-					? `did:web:${new URL(endpoint).hostname}#groups`
-					: 'did:web:localhost#groups'
-			},
 			spaceTypes: {
 				[PRIVATE_CALENDAR_TYPE]: index.contentType([EVENT_COLLECTION, RSVP_COLLECTION])
 			},
@@ -130,6 +123,12 @@ function delegationFor(caller: CallerSession) {
 	};
 }
 
+/** The person's own delegations, for the index to read back a write of theirs that their server
+ *  already took when it holds no credential to sync the space with. */
+export function ownDelegation(caller: CallerSession): (space: string) => Promise<string> {
+	return delegationFor(caller).delegation;
+}
+
 async function openFor(index: GroupsRuntime, space: string, caller?: CallerSession) {
 	const minted = caller ? delegationFor(caller) : null;
 	const opened = await index.open({
@@ -173,7 +172,6 @@ export async function readIndexedCalendar(
 		userDid: caller.did,
 		group,
 		space,
-		delegation: delegationFor(caller).delegation,
 		takedowns: true,
 		lists
 	};
@@ -185,4 +183,16 @@ export async function readIndexedCalendar(
 	if (snapshot.read) return snapshot;
 	if (snapshot.reason === 'closed') return null;
 	throw new GroupsError('unavailable', 'The group calendar could not be read');
+}
+
+/** Whether the person may still read what `snapshot` was read from, and nothing it was decided on
+ *  has changed since. Ask after anything awaited between the read and the reply: a read that no
+ *  longer holds, or holds on other evidence, releases nothing. */
+export async function unchangedSince(
+	index: GroupsRuntime,
+	snapshot: Extract<GroupRead, { read: true }>
+): Promise<boolean> {
+	const { userDid, group, space } = snapshot.view;
+	const now = await index.read({ userDid, group, space });
+	return now.read && now.revision === snapshot.revision;
 }

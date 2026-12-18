@@ -5,6 +5,7 @@ import { createSqliteDatabase } from '@atmo-dev/contrail/sqlite';
 import {
 	groupIndex,
 	readIndexedCalendar,
+	unchangedSince,
 	indexedRoles,
 	indexedMeta,
 	ROSTER_MAX_AGE_MS
@@ -65,6 +66,18 @@ describe('the group projection', () => {
 		await expect(calendar()).rejects.toMatchObject({ kind: 'unavailable' });
 		expect(open).not.toHaveBeenCalled();
 	});
+	it('confirms a read with a second that lists nothing, only on the same revision', async () => {
+		const { read, index } = fixture();
+		const view = { userDid: caller.did, group: group.did, space };
+		const first = { read: true, revision: 'one', view } as never;
+		read.mockResolvedValueOnce({ read: true, revision: 'one' });
+		expect(await unchangedSince(index, first)).toBe(true);
+		expect(read).toHaveBeenLastCalledWith(view);
+		read.mockResolvedValueOnce({ read: true, revision: 'two' });
+		expect(await unchangedSince(index, first)).toBe(false);
+		read.mockResolvedValueOnce({ read: false, reason: 'closed' });
+		expect(await unchangedSince(index, first)).toBe(false);
+	});
 	it('does not release stale roles', async () => {
 		const { open, index, standing } = fixture();
 		open.mockResolvedValue({ read: true, as: caller.did });
@@ -100,7 +113,7 @@ it.each([{ GROUPS: 'true' }, { GROUP_HOST_URL: 'https://preferred.example' }])(
 );
 
 describe('how long a removed member may still read', () => {
-	it('lets the index trust a synced roster for a minute, not its default five', () => {
+	it('lets the index trust a synced roster for a minute, not its default hour', () => {
 		const saved = {
 			GROUPS: env.GROUPS,
 			GROUPS_DB: env.GROUPS_DB,

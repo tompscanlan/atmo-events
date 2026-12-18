@@ -6,20 +6,25 @@ const PAGE = 200;
 /** A failure the fake index gives when told of a write, as the real one may: the write itself was
  *  already taken. Cleared by a test that sets it. */
 export const indexFault: { changed: Error | null } = { changed: null };
+/** What the fake index was told changed, oldest first. A test that reads it empties it first. */
+export const indexTold: Record<string, unknown>[] = [];
 /** Simulate the authorized lists at the index boundary, retaining the real PDS write fixture. */
 export function projectedCalendar(state: ReturnType<typeof fakeCalendar>['state']) {
 	return {
-		changed: async () => {
+		changed: async (input: Record<string, unknown>) => {
+			indexTold.push(input);
 			if (indexFault.changed) throw indexFault.changed;
 		},
 		open: async () => ({ read: false, reason: 'refused' }),
 		async read({
 			userDid,
 			group,
+			space,
 			lists = []
 		}: {
 			userDid: string;
 			group: string;
+			space: string;
 			lists?: GroupReadList[];
 		}) {
 			if (group !== GROUP) return new Promise(() => {});
@@ -27,7 +32,7 @@ export function projectedCalendar(state: ReturnType<typeof fakeCalendar>['state'
 			return {
 				read: true,
 				revision: 'test',
-				view: { target: { published: { policy: state.policy } } },
+				view: { userDid, group, space, target: { published: { policy: state.policy } } },
 				lists: await Promise.all(
 					lists.map(async ({ collection, did, limit = PAGE, pages = 1, more }) => {
 						const entries = collection.endsWith('.event')

@@ -25,7 +25,6 @@ import { ttlCache } from '#lib/groups/server/limits.js';
 import { errorKind } from '#lib/spaces/server/xrpc.js';
 import { parseSpaceUri } from '#lib/spaces/uri.js';
 import { calendarLexicons } from './calendar-lexicons';
-import { DEV_PORT } from '#lib/atproto/settings.js';
 import { EVENT_COLLECTION, PRIVATE_CALENDAR_TYPE, RSVP_COLLECTION } from '../ids';
 import type { CallerSession } from './caller';
 import { eventForProjection } from './projection-record';
@@ -35,7 +34,6 @@ const protocol = PUBLIC_PLC_URL ? { plcUrl: PUBLIC_PLC_URL } : {};
 /** Made on first use, not on import: a prerendered page imports this module too, and may not read
  *  the Worker's env. */
 function makeWorker() {
-	const origin = env.OAUTH_PUBLIC_URL || `http://127.0.0.1:${DEV_PORT}`;
 	return createSpacesWorker({
 		projection: {
 			// Its own namespace and its own database: nothing here shares a table with the public index.
@@ -53,13 +51,6 @@ function makeWorker() {
 		lexicons: calendarLexicons,
 		prepareRecord: { [EVENT_COLLECTION]: eventForProjection },
 		bindings: { database: 'SPACES_DB' },
-		service: {
-			endpoint: origin,
-			// Unused by memberspaces (no checkAccess); a loopback origin is not a valid did:web name.
-			audience: origin.startsWith('https://')
-				? `did:web:${new URL(origin).hostname}#private_events`
-				: 'did:web:localhost#private_events'
-		},
 		spaceTypes: {
 			[PRIVATE_CALENDAR_TYPE]: {
 				collections: [EVENT_COLLECTION, RSVP_COLLECTION],

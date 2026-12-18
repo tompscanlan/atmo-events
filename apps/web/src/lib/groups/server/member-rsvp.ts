@@ -10,7 +10,13 @@ import type { SpaceReader, SpaceWriter } from '#lib/spaces/server/space-read.js'
 import { groupReader } from './group-reader';
 import type { GroupsRuntime } from '@atmo-dev/contrail-groups';
 import { GROUP_EVENT_COLLECTION } from '../ids';
-import { afterAccepted, groupIndex, readIndexedCalendar } from './projection';
+import {
+	afterAccepted,
+	groupIndex,
+	ownDelegation,
+	readIndexedCalendar,
+	unchangedSince
+} from './projection';
 import * as TID from '@atcute/tid';
 import { type GroupAt } from '@atmo-dev/groups';
 import { createSpaceRepo, recordCid, type SpaceRepo } from '@atmo-dev/groups/space';
@@ -307,16 +313,27 @@ export async function putMembersOnlyRsvp(
 	}
 	// Their writes are taken whether or not the index hears of them.
 	await afterAccepted('a members-only RSVP saved', () =>
-		groupIndex(group.origin).changed({ group: groupDid, space, repo: caller.did })
+		groupIndex(group.origin).changed({
+			group: groupDid,
+			space,
+			repo: caller.did,
+			delegation: ownDelegation(caller)
+		})
 	);
 	if (left > 0) throw new RsvpRefused('not-cleaned');
 	return key;
 }
 
-async function afterWithdrawal(group: string, space: string, repo: string) {
+async function afterWithdrawal(group: string, space: string, caller: CallerSession) {
 	const resolved = await resolveGroup(group);
 	const origin = resolved && groups().allowedOrigin(resolved.pds);
-	if (origin) await groupIndex(origin).changed({ group, space, repo });
+	if (origin)
+		await groupIndex(origin).changed({
+			group,
+			space,
+			repo: caller.did,
+			delegation: ownDelegation(caller)
+		});
 }
 /** Takes back every record of theirs naming the event (by `author`, the group by default), under
  *  any key and from any app, even one this site would not count. Read from their own server, so it
@@ -358,7 +375,7 @@ export async function deleteMembersOnlyRsvp(
 	} finally {
 		if (removed)
 			await afterAccepted('a members-only RSVP withdrawn', () =>
-				afterWithdrawal(groupDid, space, caller.did)
+				afterWithdrawal(groupDid, space, caller)
 			);
 	}
 }
@@ -403,14 +420,7 @@ async function indexedPage(
 		new Map([...latest].map(([did, answer]) => [did, answer.status])),
 		author === group ? null : author
 	);
-	const check = await index.read({
-		userDid,
-		group,
-		space,
-		confirmRevision: snapshot.revision,
-		upkeep: false
-	});
-	if (!check.read) return null;
+	if (!(await unchangedSince(index, snapshot))) return null;
 
 	return {
 		event,
