@@ -17,7 +17,14 @@ import {
 	type RefusalReason
 } from '@atmo-dev/groups';
 import { parseSpaceUri } from '@atmo-dev/groups/ids';
-import { type SpaceRecord } from '@atmo-dev/groups/space';
+import {
+	createSpaceReader,
+	Transport,
+	type ListQuery,
+	type ListResult,
+	type SpaceRecord
+} from '@atmo-dev/groups/space';
+import { atprotoNetwork } from '#lib/atproto/network.js';
 import { fetchOtherServer, TIME_LIMIT_MS, timeLimitedNetwork } from './other-servers';
 import { xrpc, XrpcError, readUpTo, type XrpcHandle } from './xrpc';
 
@@ -81,6 +88,18 @@ function failure(e: unknown, nsid: string): never {
 	}
 	throw new GroupsError('unavailable', 'Space request failed', details);
 }
+
+// For `list` alone: Contrail Spaces has no listing read with a credential. Every request goes only
+// where it was addressed, never on to a redirect, within the time limit.
+const listingTransport = new Transport({
+	// Taken out first: a built Worker throws "Illegal invocation" if the runtime's fetch runs as a
+	// method of the network.
+	fetch: (input, init) => {
+		const { fetch: send } = atprotoNetwork();
+		return send(input, init);
+	},
+	timeoutMs: TIME_LIMIT_MS
+});
 
 // Keep credentials local to one request. Contrail signs each read for its exact
 // audience and verifies the record MAC and CID or the blob CID.
@@ -178,6 +197,11 @@ export function credentialSpaceReader(
 			} catch (e) {
 				return failure(e, 'com.atproto.space.getRecord');
 			}
+		},
+		/** A repo's records in the space, each checked against its CID, as `@atmo-dev/groups/space`
+		 *  lists them with a credential of its own. A listing carries no MAC. */
+		list(query: ListQuery): Promise<ListResult> {
+			return createSpaceReader(listingTransport, holder, hosts).list(query);
 		},
 		async blob(input: { space: string; repo: string; cid: string }, maxBytes: number) {
 			const transport = await credential(input.space);
