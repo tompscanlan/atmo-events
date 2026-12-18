@@ -196,11 +196,14 @@
 		leaveOpen = false;
 		const gone = isPrivate && !group.linked;
 		return asMember(async () => {
-			await leave({ groupDid: group.did });
+			const { cleared } = await leave({ groupDid: group.did });
 			// resolve() covers the base path; the rule can't see it through the query string.
 			// eslint-disable-next-line svelte/no-navigation-without-resolve
 			if (gone) return goto(`${resolve('/(app)/groups')}?left`, { invalidateAll: true });
-			note = 'You left the group.';
+			note =
+				cleared !== false
+					? 'You left the group.'
+					: 'You left the group. Its members-only events may still show here for a minute.';
 			await invalidateAll();
 		});
 	}

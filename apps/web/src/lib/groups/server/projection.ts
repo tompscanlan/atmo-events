@@ -92,12 +92,17 @@ export function groupIndex(origin: string): GroupsRuntime {
 /** Tells the index of a change its host or the person's own server already took, which stands
  *  whatever happens here. A failure is logged by its kind and not thrown: the next read past the
  *  roster window asks the host again, so nobody reads longer than `ROSTER_MAX_AGE_MS` on a copy
- *  that missed it. `what` says what was taken, for the log. */
-export async function afterAccepted(what: string, update: () => Promise<unknown>): Promise<void> {
+ *  that missed it. `what` says what was taken, for the log. Whether the index was told. */
+export async function afterAccepted(
+	what: string,
+	update: () => Promise<unknown>
+): Promise<boolean> {
 	try {
 		await update();
+		return true;
 	} catch (e) {
 		console.error(`[groups] ${what}, but the index was not told: ${errorKind(e)}`);
+		return false;
 	}
 }
 

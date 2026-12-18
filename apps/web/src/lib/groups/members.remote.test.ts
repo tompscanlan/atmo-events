@@ -86,7 +86,7 @@ describe("a person's own membership", () => {
 		mocks.cancelJoinRequest.mockResolvedValue('cancelled');
 		expect(await cancelJoin({ groupDid: GROUP })).toEqual({ ok: true, outcome: 'cancelled' });
 		expect(mocks.cancelJoinRequest).toHaveBeenCalledWith(caller, HOSTED);
-		expect(await leave({ groupDid: GROUP })).toEqual({ ok: true });
+		expect(await leave({ groupDid: GROUP })).toEqual({ ok: true, cleared: true });
 		expect(mocks.leaveGroup).toHaveBeenCalledWith(caller, HOSTED);
 	});
 
@@ -131,15 +131,25 @@ describe("a person's own membership", () => {
 	it('leaves in full when the index cannot be told, whichever of its two updates fails', async () => {
 		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
 		mocks.indexRemoved.mockRejectedValue(new Error(ALICE));
-		expect(await leave({ groupDid: GROUP })).toEqual({ ok: true });
+		// Their access here was not dropped, on either try, and the reply says so.
+		expect(await leave({ groupDid: GROUP })).toEqual({ ok: true, cleared: false });
+		expect(mocks.indexRemoved).toHaveBeenCalledTimes(2);
 		// The first failing does not skip the second.
 		expect(mocks.indexChanged).toHaveBeenCalledWith({ group: GROUP });
 		mocks.indexRemoved.mockResolvedValue(undefined);
 		mocks.indexChanged.mockRejectedValue(new Error(ALICE));
-		expect(await leave({ groupDid: GROUP })).toEqual({ ok: true });
+		expect(await leave({ groupDid: GROUP })).toEqual({ ok: true, cleared: true });
 		expect(mocks.indexRemoved).toHaveBeenLastCalledWith({ group: GROUP, userDid: ALICE });
-		expect(error).toHaveBeenCalledTimes(2);
+		expect(error).toHaveBeenCalledTimes(3);
 		expect(error.mock.calls.flat().join('')).not.toContain('did:plc');
+	});
+
+	it('drops their access here on a second try when the first fails, and leaves once', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		mocks.indexRemoved.mockRejectedValueOnce(new Error('database busy'));
+		expect(await leave({ groupDid: GROUP })).toEqual({ ok: true, cleared: true });
+		expect(mocks.indexRemoved).toHaveBeenCalledTimes(2);
+		expect(mocks.leaveGroup).toHaveBeenCalledOnce();
 	});
 
 	it('writes nothing for a request that waits', async () => {

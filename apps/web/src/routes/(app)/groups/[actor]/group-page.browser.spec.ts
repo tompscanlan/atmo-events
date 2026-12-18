@@ -536,6 +536,21 @@ describe("a person's own membership", () => {
 		expect(navigations).toEqual([]);
 	});
 
+	it('says their members-only events may show a minute longer when their access here was not dropped', async () => {
+		member.leave.mockResolvedValue({ ok: true, cleared: false });
+		await render(GroupPage, { data: personPage({ joinPolicy: 'open' }, true) as never });
+		await page.getByRole('button', { name: 'Joined' }).click();
+		await page.getByRole('menuitem', { name: 'Leave group' }).click();
+		await leaving().getByRole('button', { name: 'Leave group' }).click();
+		await expect
+			.element(
+				page.getByRole('status').filter({
+					hasText: 'You left the group. Its members-only events may still show here for a minute.'
+				})
+			)
+			.toBeVisible();
+	});
+
 	it("says they left the group, and not on another group's page", async () => {
 		member.leave.mockResolvedValue({ ok: true });
 		const knitters = personPage({ joinPolicy: 'open' }, true);

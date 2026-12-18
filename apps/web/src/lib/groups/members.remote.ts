@@ -162,14 +162,17 @@ export const leave = command(v.object({ groupDid: didSchema }), async ({ groupDi
 	const { confirmationDeleted } = await atGroupsHost('leave', () =>
 		groups().person(caller).leaveGroup(group)
 	);
-	// Each alone: one failing must not skip the other. Either way they stop reading when the
-	// roster they were read from ages out (`ROSTER_MAX_AGE_MS`).
-	await afterAccepted('a leave accepted', () =>
-		index.removed({ group: groupDid, userDid: caller.did })
-	);
+	// Each alone: one failing must not skip the other. What lets them read here is dropped at once,
+	// and tried a second time when that fails: it touches only this site's own database, and never
+	// sends the leave again. `cleared` is false when both tries failed: they then stop reading
+	// only when the roster they were read from ages out (`ROSTER_MAX_AGE_MS`).
+	const drop = () => index.removed({ group: groupDid, userDid: caller.did });
+	const cleared =
+		(await afterAccepted('a leave accepted', drop)) ||
+		(await afterAccepted('a leave accepted, on a second try', drop));
 	await afterAccepted('a leave accepted', () => index.changed({ group: groupDid }));
 	if (!confirmationDeleted) console.warn('[groups] a confirmation stays after a leave');
-	return { ok: true };
+	return { ok: true, cleared };
 });
 
 const NOT_A_MEMBER = 'The group host does not count you a member of this group.';
