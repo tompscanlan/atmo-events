@@ -61,6 +61,13 @@ describe("a group's members-only events", () => {
 		expect((await listMembersOnlyEvents(bob(), PINNED))?.events).toHaveLength(1);
 		expect(mocks.networkFetch).not.toHaveBeenCalled();
 	});
+	it('says whether a member may still read the list, for the page to ask before it shows it', async () => {
+		const list = await listMembersOnlyEvents(bob(), PINNED);
+		expect(await list?.still?.()).toBe(true);
+		// Removed since the list was read.
+		calendar.state.readers.clear();
+		expect(await list?.still?.()).toBe(false);
+	});
 	it('keeps nonmembers out without requesting a live listing', async () => {
 		calendar.state.readers.clear();
 		expect(await listMembersOnlyEvents(bob(), PINNED)).toBeNull();
@@ -86,7 +93,8 @@ describe("a group's members-only events", () => {
 			],
 			cutOff: false,
 			membersPartial: false,
-			privacy: 'private'
+			privacy: 'private',
+			still: expect.any(Function)
 		});
 		expect(list?.events[0]).not.toHaveProperty('poster');
 		expect(list?.events[0]).not.toHaveProperty('media');

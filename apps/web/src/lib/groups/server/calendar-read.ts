@@ -11,7 +11,7 @@
 // group or an event.
 import type { SpaceReader, SpaceWriter } from '#lib/spaces/server/space-read.js';
 import type { GroupRecord } from '@atmo-dev/contrail-groups';
-import { groupIndex, readIndexedCalendar } from './projection';
+import { groupIndex, readIndexedCalendar, unchangedSince } from './projection';
 import * as v from '@atcute/lexicons/validations';
 import {
 	isCid,
@@ -185,6 +185,9 @@ export interface MembersOnlyList {
 	membersPartial: boolean;
 	/** Whether the space is still for members alone, read beside the events. */
 	privacy: CalendarPrivacy;
+	/** For a member's own read: whether they may still read the calendar, on the evidence the list
+	 *  was read on. Ask after anything awaited since, and show nothing of the list on a no. */
+	still?: () => Promise<boolean>;
 }
 
 /** Whether `author` is a writer in the calendar, as its authority tracks them, with records there:
@@ -211,7 +214,8 @@ export async function listMembersOnlyEvents(
 			events: list.records.flatMap((row) => indexedEvent(group.did, row) ?? []),
 			cutOff: !!list.after,
 			membersPartial: false,
-			privacy: calendarPrivacy(snapshot.view.target.published)
+			privacy: calendarPrivacy(snapshot.view.target.published),
+			still: () => unchangedSince(index, snapshot)
 		};
 	}
 

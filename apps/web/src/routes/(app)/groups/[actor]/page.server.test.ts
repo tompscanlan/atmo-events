@@ -301,6 +301,32 @@ describe("a group page's members-only events", () => {
 		expect(page).toMatchObject({ access: null, calendar: null });
 	});
 
+	it.each([
+		['can no longer read them', async () => false],
+		[
+			'cannot be confirmed to',
+			async () => {
+				throw new Error('database busy');
+			}
+		]
+	])(
+		'are left off the page for a member who %s once the rest of it is read',
+		async (_why, still) => {
+			vi.spyOn(console, 'error').mockImplementation(() => {});
+			viewing(MEMBER_SCOPE, { member: true });
+			mocks.listMembersOnlyEvents.mockResolvedValue({ ...LIST, still });
+			expect((await load(request('', ALICE))).membersOnly).toBeNull();
+		}
+	);
+
+	it('are listed for a member whose read still holds once the rest of the page is read', async () => {
+		viewing(MEMBER_SCOPE, { member: true });
+		const still = vi.fn(async () => true);
+		mocks.listMembersOnlyEvents.mockResolvedValue({ ...LIST, still });
+		expect((await load(request('', ALICE))).membersOnly).toMatchObject({ events: [SUPPER] });
+		expect(still).toHaveBeenCalledOnce();
+	});
+
 	it("name who posted members' own events from atmo's index alone", async () => {
 		const DANA = 'did:plc:dana';
 		const ERIN = 'did:plc:erin';

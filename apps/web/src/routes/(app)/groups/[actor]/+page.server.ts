@@ -160,7 +160,8 @@ async function postedBy(
  *  any or not; and null when the host lets neither read the calendar space, or it is not there. */
 async function membersOnlySlice(
 	group: GroupView,
-	person: CallerSession | null
+	person: CallerSession | null,
+	checks: (() => Promise<boolean>)[]
 ): Promise<MembersOnlySlice | 'ungranted' | null> {
 	const own = person && group.member === true && holdsGuestGrant(person.scope) ? person : null;
 	const link = !own && group.linked?.can.membersOnly && person ? person.did : null;
@@ -196,6 +197,7 @@ async function membersOnlySlice(
 			}
 		}
 		if (!list || list === 'ungranted') return list || null;
+		if (list.still) checks.push(list.still);
 		const stoppedAt = list.cutOff ? MEMBERS_ONLY_LIST_LIMIT : null;
 		const events = upcoming(list.events);
 		return {
@@ -216,6 +218,17 @@ async function membersOnlySlice(
 			postedBy: {},
 			privacy: 'unknown'
 		};
+	}
+}
+
+/** Whether every read behind the page's members-only events still holds. A check that fails
+ *  counts as a no. */
+async function stillReadable(checks: (() => Promise<boolean>)[]): Promise<boolean> {
+	try {
+		return (await Promise.all(checks.map((check) => check()))).every(Boolean);
+	} catch (e) {
+		console.error(`[groups] members-only events not confirmed for a group page: ${errorKind(e)}`);
+		return false;
 	}
 }
 
@@ -303,12 +316,16 @@ export async function load({ params, locals, url, setHeaders }) {
 	const group = await groupView(params.actor, locals.did, person);
 	/** A member whose own sign-in can't open members-only events. */
 	const needsGuest = group.member === true && person !== null && !holdsGuestGrant(person.scope);
-	const [events, eventCounts, slice, calendar] = await Promise.all([
+	const checks: (() => Promise<boolean>)[] = [];
+	const [events, eventCounts, read, calendar] = await Promise.all([
 		hostedEvents(group.did as ActorIdentifier),
 		getProfileCounts(env.DB, group.did),
-		membersOnlySlice(group, person),
+		membersOnlySlice(group, person, checks),
 		calendarState(group, locals.did, person)
 	]);
+	// Names and the page's other reads were awaited since the list was read: a member removed
+	// meanwhile, or one whose read can no longer be confirmed, is shown none of it.
+	const slice = (await stillReadable(checks)) ? read : null;
 	// Or one whose own server refused what their sign-in grants.
 	const forMembersOnly = needsGuest || slice === 'ungranted';
 	// With no calendar made, there is nothing to say of one: not that it is empty, nor unchecked.
